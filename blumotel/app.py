@@ -34,20 +34,25 @@ from .spotify_auth import AuthError, SpotifyUserAuth
 from . import splash as splash_plan
 from .spotify import PlaylistInfo, SpotifyClient, SpotifyError
 from .tasks import TaskRunner
-from .themes import (ALL_PALETTE_NAMES, MODE_SYSTEM, MODES, Theme, blend_themes, build_theme, detect_system_dark,
-                     detect_taskbar_dark, mix,
+from .themes import (ALL_PALETTE_NAMES, DEFAULT_PALETTE, MODE_SYSTEM, MODES, Theme, blend_themes, build_theme, detect_system_dark,
+                     detect_taskbar_dark, ensure_contrast, mix,
                      rainbow_fill, rainbow_text_color, resolve_dark)
 from .timeline import ClipRange, format_time, to_ms
-from .setup_help import setup_message
+from .setup_help import credential_status, setup_message
+from .spotify_auth import REDIRECT_URI
 from .bubbles import BubbleTheme, round_corners
 from .widgets import CardBadge, ReflowRow, RoundButton, RoundedPanel, ScrollArea, WaveText, Well, WrapLabel
+from .ui_kit import (CardHead, CoverOption, Hero, IconButton, ModeToggle, PalettePill, SettingsMenu, SetupDialog,
+                     StatusDot, StepNav, Toast, WaveTrim)
+from .media import read_audio_pcm
 from .youtube import (DownloadCancelled, VideoResult, YouTubeError, download_media, search_api, search_ytdlp,
                       stream_url)
 
 try:
     from PIL import Image, ImageTk
+    from . import artkit
 except ImportError:  # pragma: no cover
-    Image = ImageTk = None
+    Image = ImageTk = artkit = None
 
 STEP_CHOICES = {"1 second": 1000, "0.1 second": 100, "0.01 second": 10, "1 millisecond": 1}
 FIELD_LABELS = {"title": "Title", "artist": "Caption artist", "artists": "All artists (Spotify)",
@@ -59,6 +64,24 @@ PLAYLIST_BOX_H = 260
 END_FRAME_BACK = 0.045        # seconds before the End point that the viewer shows
 WEBSITE = "https://x.com/blumotel"
 LOGO_SCALES = (1.0, 1.06, 1.12)     # hover zoom steps
+SUFFIX_CHIPS = ("\u2605", "\u2665", "\u266A", "")       # star, heart, note, none
+WAVE_BARS = 120
+
+
+def ago(seconds: float) -> str:
+    """'just now', '5 min ago', '2 h ago', 'Yesterday', '3 days ago'."""
+    s = max(0, int(seconds))
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} min ago"
+    if s < 86400:
+        return f"{s // 3600} h ago"
+    if s < 2 * 86400:
+        return "Yesterday"
+    return f"{s // 86400} days ago"
+
+
 LEGAL_NOTE = ("Only download media you are authorised to use. Availability depends on YouTube and its terms; "
               "some videos cannot be downloaded.")
 
@@ -124,6 +147,7 @@ class App:
         self._combos = []
         self._last_dark: Optional[bool] = None
         self.theme: Theme = build_theme(self.prefs.get("palette"), False, self.prefs.custom_palettes())
+        self._peaks_token = 0
 
         root.title(APP_NAME)
         root.minsize(MIN_WIDTH, MIN_HEIGHT)
@@ -132,6 +156,7 @@ class App:
         fonts.register_fonts()
         fonts.resolve_families(root)
         self._set_icon()
+        self.k = self._screen_scale()
         self._make_vars()
         for cls in ("TEntry", "TCombobox"):             # text boxes and drop-downs use the body font, like labels
             root.option_add(f"*{cls}.font", (fonts.BODY, 12))
@@ -157,7 +182,7 @@ class App:
         root.after(600, self._tick_minsize)
         self._sync_clip()
         self.update_caption()
-        self.set_status("Ready - paste a Spotify song or playlist link and click Fetch Track.")
+        self.set_status("Ready \u2014 paste a Spotify song or playlist link and click Fetch track.")
         self._start_splash()
 
     # ------------------------------------------------------------------ variables
@@ -238,11 +263,13 @@ class App:
             pass
 
     # ------------------------------------------------------------------- UI build
-    def _card(self, parent, title: str):
-        card = RoundedPanel(parent, self.theme)
+    def _card(self, parent, title: str, glyph: str = "play", note: str = ""):
+        """A flat white card (redesign): round icon chip + uppercase title + small grey note on the right."""
+        card = RoundedPanel(parent, self.theme, radius=24, shadow=False)
         self._cards.append(card)
-        card.badge = CardBadge(card.body, self.theme, title)          # numbered bubble + section name
-        card.badge.grid(row=0, column=0, sticky="w", pady=(0, 10))
+        card.head = CardHead(card.body, self.theme, glyph, title, note)
+        card.head.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 12))
+        card.badge = card.head                                          # older code calls it the badge
         return card
 
     def _btn(self, parent, text, command, kind="outline", **kw):
@@ -259,94 +286,142 @@ class App:
         self._combos.append(cb)
         return cb
 
+    def _photo(self, img, key: Optional[str] = None):
+        """ImageTk.PhotoImage that never raises (returns None without a display); kept alive under ``key``."""
+        if not (img is not None and ImageTk):
+            return None
+        try:
+            ph = ImageTk.PhotoImage(img)
+        except Exception:
+            return None
+        if key:
+            self._photos[key] = ph
+        return ph
+
     def _build_ui(self):
         r = self.root
+        k = self.k
         r.columnconfigure(0, weight=1)
-        r.rowconfigure(2, weight=1)
+        r.rowconfigure(1, weight=1)
 
-        # ---- header: brand (top-left) + palette / appearance
+        # ---- top bar: wordmark | Track > Source > Clip > Caption | palette pill, light/dark, settings
         self.header = ttk.Frame(r)
         self.header.grid(row=0, column=0, sticky="ew")
         self.header.columnconfigure(1, weight=1)
-        self.logo_box = ttk.Frame(self.header)
-        self.logo_box.grid(row=0, column=0, padx=(0, 12))
-        self.logo_box.grid_propagate(False)
+        self.logo_box = ttk.Frame(self.header)          # the logo is only used by the splash now (no icon beside the name)
         self.logo_label = ttk.Label(self.logo_box, cursor="hand2")
-        self.logo_label.place(relx=0.5, rely=0.5, anchor="center")
-        self.logo_label.bind("<Enter>", lambda e: self._logo_hover(True))
-        self.logo_label.bind("<Leave>", lambda e: self._logo_hover(False))
-        self.logo_label.bind("<Button-1>", lambda e: self.open_website())
-        self.brand = WaveText(self.header, self.theme, "BLUMOTEL", size=22)
-        self.brand.grid(row=0, column=1, sticky="w")
-        pick = ttk.Frame(self.header)
-        pick.grid(row=0, column=2, sticky="e")
-        ttk.Label(pick, text="Palette", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 6))
-        self.palette_combo = self._combo(pick, self.palette_var, self.palette_values(), 16, self.on_palette, style="Header.TCombobox")
-        self.palette_combo.grid(row=0, column=1, padx=(0, 6))
-        self.add_pal_btn = self._btn(pick, "+", self.new_palette, padx=11, pady=3, min_width=34)
-        self.add_pal_btn.grid(row=0, column=2, padx=(0, 4))
-        self.edit_pal_btn = self._btn(pick, "Edit", self.edit_palette, padx=10, pady=3)
-        self.edit_pal_btn.grid(row=0, column=3, padx=(0, 4))
-        self.del_pal_btn = self._btn(pick, "Delete", self.delete_palette, padx=10, pady=3)
-        self.del_pal_btn.grid(row=0, column=4, padx=(0, 14))
-        ttk.Label(pick, text="Appearance", style="Muted.TLabel").grid(row=0, column=5, padx=(0, 6))
-        self._combo(pick, self.mode_var, MODES, 22, self.on_mode, style="Header.TCombobox").grid(row=0, column=6)
+        self.brand = WaveText(self.header, self.theme, "BLUMOTEL", size=20)
+        self.brand.grid(row=0, column=0, sticky="w")
+        self.brand.bind("<Button-1>", lambda e: self.open_website())
+        self.steps = StepNav(self.header, self.theme, scale=k)
+        self.steps.grid(row=0, column=1)
+        right = ttk.Frame(self.header)
+        right.grid(row=0, column=2, sticky="e")
+        self.palette_pill = PalettePill(right, self.theme, self.palette_var.get(), self._palette_menu, scale=k)
+        self.palette_pill.grid(row=0, column=0, padx=(0, 10))
+        self.mode_toggle = ModeToggle(right, self.theme, "Dark" if self.current_dark() else "Light", self._on_toggle_mode, scale=k)
+        self.mode_toggle.grid(row=0, column=1, padx=(0, 10))
+        self.gear = IconButton(right, self.theme, "gear", self.open_settings, scale=k)
+        self.gear.grid(row=0, column=2)
+        self.settings_menu = None
+        # compatibility handles used by older code paths / tests
+        self.palette_combo = self.palette_pill
+        self.add_pal_btn = self.edit_pal_btn = self.del_pal_btn = None
 
-        # ---- Spotify card
-        self.spotify_card = self._card(r, "01  SPOTIFY TRACK")
-        self.spotify_card.grid(row=1, column=0, sticky="ew")
-        sb = self.spotify_card.body
-        sb.columnconfigure(0, weight=1)
-        row = ReflowRow(sb)
-        row.grid(row=1, column=0, sticky="ew")
-        self.url_entry = ttk.Entry(row, textvariable=self.url_var, width=10)
-        self.url_entry.bind("<Return>", lambda e: self.fetch_track())
-        row.add(self.url_entry, stretch=True, min_width=220)
-        self.fetch_btn = row.add(self._btn(row, "Fetch Track", self.fetch_track, kind="primary", padx=22, pady=9))
-        self.setup_btn = row.add(self._btn(row, "Spotify setup", self.open_spotify_setup))
-
-        grid = ttk.Frame(sb, style="Card.TFrame")
-        grid.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        for c, w in enumerate((4, 3, 1)):
-            grid.columnconfigure(c, weight=w)
-        self.field_labels: Dict[str, ttk.Label] = {}
-        layout = [("title", 0, 0, 1), ("artist", 0, 1, 1), ("year", 0, 2, 1), ("artists", 2, 0, 2), ("album", 2, 2, 1)]
-        for key, rr, cc, span in layout:
-            lbl = ttk.Label(grid, text=FIELD_LABELS[key], style="CardMuted.TLabel")
-            lbl.grid(row=rr, column=cc, columnspan=span, sticky="w", padx=(0, 8))
-            ent = ttk.Entry(grid, textvariable=self._field_vars[key], width=6)
-            ent.grid(row=rr + 1, column=cc, columnspan=span, sticky="ew", padx=(0, 8), pady=(2, 8), ipady=2)
-            self.field_labels[key] = lbl
-        grid.columnconfigure(2, weight=2)
-        note = ReflowRow(sb)
-        note.grid(row=3, column=0, sticky="ew")
-        note.add(WrapLabel(note, text="Spotify supplies the caption: title, artists, album, year and cover. "
-                                      "Edited values are marked.", style="CardMuted.TLabel"), stretch=True, min_width=200)
-        self.reset_btn = note.add(self._btn(note, "Reset to Spotify", self.reset_fields, padx=12, pady=4))
-        self.reset_btn.set_enabled(False)
-        self._build_playlist_area(sb)
-
-        # The cards live in a scroll area: if the screen is too short for them, it scrolls instead of cutting off.
+        # Everything below the bar scrolls if the window is too short (nothing is ever cut off).
         self.main_area = ScrollArea(r, self.theme)
-        self.main_area.grid(row=2, column=0, sticky="nsew")
+        self.main_area.grid(row=1, column=0, sticky="nsew")
         self.main = self.main_area.body
+
+        # ---- hero: cover-coloured banner with the link box, title and the three small buttons
+        self.hero = Hero(self.main, self.theme, self.url_var, self.fetch_track, scale=k)
+        self.url_entry = self.hero.entry
+        self.url_entry.bind("<Return>", lambda e: self.fetch_track())
+        self.fetch_btn = self.hero.fetch_pill
+        self.refetch_btn = self.hero.pill("refetch", "Re-fetch", self.fetch_track, kind="white")
+        self.edit_btn = self.hero.pill("edit", "Edit details", self.toggle_details, kind="ghost")
+        self.reset_btn = self.hero.pill("reset", "Reset to Spotify", self.reset_fields, kind="ghost")
+        self.hero_setup_btn = self.hero.pill("setup", "Spotify setup", self.open_spotify_setup, kind="ghost")
+        self.reset_btn.set_enabled(False)
+        self.spotify_card = self.hero                     # (name kept for the layout code)
+        self._hero_empty()
+
+        self._build_details_card()
+        self._build_playlist_area(None)
         self._build_youtube_card()
         self._build_clip_card()
         self._build_caption_card()
 
-        # ---- status bar
+        # ---- status bar: coloured dot + message on the left, progress on the right
         self.status_bar = ttk.Frame(r)
-        self.status_bar.grid(row=3, column=0, sticky="ew")
-        self.status_bar.columnconfigure(0, weight=1)
+        self.status_bar.grid(row=2, column=0, sticky="ew")
+        self.status_bar.columnconfigure(1, weight=1)
+        self.status_dot = StatusDot(self.status_bar, self.theme, scale=k)
+        self.status_dot.grid(row=0, column=0, padx=(0, 8))
         self.status_label = WrapLabel(self.status_bar, textvariable=self.status_var, style="Muted.TLabel", min_chars=20)
-        self.status_label.grid(row=0, column=0, sticky="ew")
-        self.progress = ttk.Progressbar(self.status_bar, mode="determinate", maximum=1.0, length=170)
-        self.progress.grid(row=0, column=1, padx=(10, 0))
+        self.status_label.grid(row=0, column=1, sticky="ew")
+        self.progress = ttk.Progressbar(self.status_bar, mode="determinate", maximum=1.0, length=int(220 * k))
+        self.progress.grid(row=0, column=2, padx=(10, 0))
         self.cancel_btn = self._btn(self.status_bar, "Cancel", self.cancel_task, padx=12, pady=3)
-        self.cancel_btn.grid(row=0, column=2, padx=(8, 0))
+        self.cancel_btn.grid(row=0, column=3, padx=(8, 0))
         self.cancel_btn.grid_remove()
+        self.toast = Toast(r, self.theme, scale=k)
+        self._update_steps()
 
-    def _list_well(self, parent, columns, height):
+    # ------------------------------------------------------------------ hero states
+    def _hero_empty(self):
+        self.hero.set_content(eyebrow="Get started", tags=[], title="Paste a Spotify link", sub_bold="",
+                              sub_rest="Song or playlist — BLUMOTEL finds it on YouTube for you",
+                              buttons=["setup"], meta=self._hero_meta())
+
+    def _hero_meta(self):
+        return [("Caption artist", self.artist_var.get() or "—"), ("Album", self.album_var.get() or "—"),
+                ("Year", self.year_var.get() or "—")]
+
+    def _hero_track(self):
+        if not self.track:
+            return
+        rest = "  ·  ".join(x for x in (self.album_var.get(),) if x)
+        self.hero.set_content(eyebrow="Now clipping", tags=["Spotify ✓"] + ([self.year_var.get()] if self.year_var.get() else []),
+                              title=self.title_var.get() or self.track.title,
+                              sub_bold=self.artist_var.get(), sub_rest=("  ·  " + rest) if rest else "",
+                              buttons=["refetch", "edit", "reset"], meta=self._hero_meta())
+
+    def _hero_playlist(self, info):
+        self.hero.set_content(eyebrow="Playlist", tags=[f"{len(info.tracks)} songs"], title=info.name or "Playlist",
+                              sub_bold="", sub_rest="Pick a song in the list below", buttons=["setup"],
+                              meta=self._hero_meta())
+
+    # ------------------------------------------------------------------ cards
+    def _build_details_card(self):
+        """'Edit details' drawer under the hero: the caption fields Spotify filled in (edits are marked)."""
+        self.details_card = self._card(self.main, "Track details", "edit", "Edited values are marked")
+        b = self.details_card.body
+        grid = ttk.Frame(b, style="Card.TFrame")
+        grid.grid(row=1, column=0, sticky="ew")
+        b.columnconfigure(0, weight=1)
+        for c, w in enumerate((4, 3, 2, 3, 1)):
+            grid.columnconfigure(c, weight=w)
+        self.field_labels: Dict[str, ttk.Label] = {}
+        for c, key in enumerate(("title", "artist", "artists", "album", "year")):
+            lbl = ttk.Label(grid, text=FIELD_LABELS[key].upper(), style="CardNote.TLabel")
+            lbl.grid(row=0, column=c, sticky="w", padx=(0, 10))
+            ent = ttk.Entry(grid, textvariable=self._field_vars[key], width=6)
+            ent.grid(row=1, column=c, sticky="ew", padx=(0, 10), pady=(4, 0), ipady=2)
+            self.field_labels[key] = lbl
+        foot = ttk.Frame(b, style="Card.TFrame")
+        foot.grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        foot.columnconfigure(0, weight=1)
+        WrapLabel(foot, text="Spotify supplies the caption: title, artists, album, year and cover.",
+                  style="CardSmall.TLabel").grid(row=0, column=0, sticky="ew")
+        self._btn(foot, "Done", self.toggle_details, kind="primary", padx=16, pady=5).grid(row=0, column=1, padx=(10, 0))
+        self.details_open = False
+
+    def toggle_details(self):
+        self.details_open = not self.details_open
+        self._relayout(force=True)
+
+    def _list_well(self, parent, columns, height, show="headings", rowheight=None):
         """A rounded inset well holding a Treeview + scrollbar. Returns (container, tree)."""
         box = ttk.Frame(parent, style="Card.TFrame")
         box.columnconfigure(0, weight=1)
@@ -358,7 +433,8 @@ class App:
         body = well.body
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
-        tree = ttk.Treeview(body, columns=[c[0] for c in columns], show="headings", selectmode="browse", height=4)
+        style = "Rich.Treeview" if show == "tree" else "Treeview"
+        tree = ttk.Treeview(body, columns=[c[0] for c in columns], show=show, selectmode="browse", height=4, style=style)
         for col, text, w, stretch, anchor in columns:
             tree.heading(col, text=text)
             tree.column(col, width=w, minwidth=40, stretch=stretch, anchor=anchor)
@@ -369,7 +445,8 @@ class App:
         return box, tree
 
     def _build_youtube_card(self):
-        self.yt_card = self._card(self.main, "02  YOUTUBE SOURCE")
+        k = self.k
+        self.yt_card = self._card(self.main, "YouTube source", "play", "Fetch a track to search")
         b = self.yt_card.body
         b.columnconfigure(0, weight=1)
         b.rowconfigure(2, weight=1)
@@ -378,110 +455,273 @@ class App:
         e = ttk.Entry(srow, textvariable=self.query_var, width=10)
         e.bind("<Return>", lambda ev: self.search_youtube())
         srow.add(e, stretch=True, min_width=180)
-        self.search_btn = srow.add(self._btn(srow, "Search YouTube", self.search_youtube, kind="primary"))
+        self.search_btn = srow.add(self._btn(srow, "Search", self.search_youtube, kind="primary", padx=18, pady=8))
 
-        tf, self.tree = self._list_well(b, (("title", "Video", 160, True, "w"), ("channel", "Channel", 110, False, "w"),
-                                            ("length", "Length", 60, False, "e")), 150)
-        tf.grid(row=2, column=0, sticky="nsew", pady=(10, 10))
+        tf, self.tree = self._list_well(b, (("channel", "Channel", 110, False, "w"), ("length", "Length", 64, False, "e")),
+                                        int(300 * k), show="tree")
+        self.tree.column("#0", width=230, minwidth=120, stretch=True, anchor="w")
+        tf.grid(row=2, column=0, sticky="nsew", pady=(12, 10))
+        self.yt_list_box = tf
         self.tree.bind("<<TreeviewSelect>>", lambda ev: self.on_select_result())
+        self.tree.bind("<Double-1>", lambda ev: self.download_selected())
 
-        pv = ttk.Frame(b, style="Card.TFrame")
+        pv = ttk.Frame(b, style="Card.TFrame")          # the picked video: thumbnail + title
         pv.grid(row=3, column=0, sticky="ew")
         pv.columnconfigure(1, weight=1)
         self.thumb_label = ttk.Label(pv, style="CardMuted.TLabel", anchor="center")
-        self.thumb_label.grid(row=0, column=0, rowspan=2, sticky="n", padx=(0, 12))
+        self.thumb_label.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, 12))
         self.yt_title_lbl = WrapLabel(pv, textvariable=self.yt_title_var, style="CardBold.TLabel", min_chars=12)
         self.yt_title_lbl.grid(row=0, column=1, sticky="new")
-        self.yt_meta_lbl = WrapLabel(pv, textvariable=self.yt_meta_var, style="CardMuted.TLabel", min_chars=12)
-        self.yt_meta_lbl.grid(row=1, column=1, sticky="new", pady=(2, 6))
-        btns = ReflowRow(pv)
-        btns.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.open_btn = btns.add(self._btn(btns, "Open in browser", self.open_in_browser, padx=12, pady=5))
-        self.play_btn = btns.add(self._btn(btns, "Play preview", self.play_stream_preview, padx=12, pady=5))
-        self.download_btn = btns.add(self._btn(btns, "Download source", self.download_selected, kind="primary", padx=14, pady=5))
-        self.legal_lbl = WrapLabel(b, text=LEGAL_NOTE, style="CardMuted.TLabel")
-        self.legal_lbl.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        self.yt_meta_lbl = WrapLabel(pv, textvariable=self.yt_meta_var, style="CardSmall.TLabel", min_chars=12)
+        self.yt_meta_lbl.grid(row=1, column=1, sticky="new", pady=(2, 0))
+        btns = ReflowRow(b)
+        btns.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        self.open_btn = btns.add(self._btn(btns, "Open in browser", self.open_in_browser, padx=14, pady=7))
+        self.play_btn = btns.add(self._btn(btns, "Play preview", self.play_stream_preview, padx=14, pady=7))
+        self.local_btn = btns.add(self._btn(btns, "Local file\u2026", self.choose_local, padx=14, pady=7))
+        self.download_btn = btns.add(self._btn(btns, "Download source", self.download_selected, kind="primary", padx=16, pady=7),
+                                     stretch=True)
+        self.legal_lbl = WrapLabel(b, text=LEGAL_NOTE, style="CardSmall.TLabel")
+        self.legal_lbl.grid(row=5, column=0, sticky="ew", pady=(10, 0))
 
-    def _slider_row(self, parent, row, label, var, txt_var, which):
-        ttk.Label(parent, text=label, style="CardMuted.TLabel").grid(row=row, column=0, sticky="w")
-        ttk.Label(parent, textvariable=txt_var, style="Time.TLabel").grid(row=row, column=1, columnspan=3, sticky="e")
-        left = self._btn(parent, "\u25C0", lambda: self._nudge(which, -1), padx=8, pady=2, min_width=36)
-        right = self._btn(parent, "\u25B6", lambda: self._nudge(which, +1), padx=8, pady=2, min_width=36)
+    def _time_block(self, parent, label, txt_var, which, anchor):
+        """START / END readout: small label, big time, and the < > nudge buttons."""
+        f = ttk.Frame(parent, style="Card.TFrame")
+        ttk.Label(f, text=label.upper(), style="CardNote.TLabel").grid(row=0, column=0, columnspan=3, sticky=anchor)
+        left = self._btn(f, "◀", lambda: self._nudge(which, -1), padx=4, pady=2, min_width=30)
+        right = self._btn(f, "▶", lambda: self._nudge(which, +1), padx=4, pady=2, min_width=30)
+        val = ttk.Label(f, textvariable=txt_var, style="Time.TLabel")
+        if which == "start":
+            val.grid(row=1, column=0, padx=(0, 8))
+            left.grid(row=1, column=1, padx=(0, 4))
+            right.grid(row=1, column=2)
+        else:
+            left.grid(row=1, column=0, padx=(0, 4))
+            right.grid(row=1, column=1, padx=(0, 8))
+            val.grid(row=1, column=2)
+        return f, left, right
+
+    def _hidden_scale(self, parent, var, which):
+        """Invisible ttk.Scale kept in sync with the clip (older code and tests drive these); the waveform is the
+        visible control."""
         sc = ttk.Scale(parent, from_=0, to=1, orient="horizontal", variable=var, length=60,
                        command=(self._on_start_scale if which == "start" else self._on_end_scale))
-        left.grid(row=row + 1, column=0, padx=(0, 6), pady=(2, 8))
-        sc.grid(row=row + 1, column=1, columnspan=2, sticky="ew", pady=(2, 8))
-        right.grid(row=row + 1, column=3, padx=(6, 0), pady=(2, 8))
-        for seq, delta in (("<Left>", -1), ("<Right>", 1), ("<Shift-Left>", -10), ("<Shift-Right>", 10),
-                           ("<Down>", -1), ("<Up>", 1), ("<Prior>", 10), ("<Next>", -10)):
-            sc.bind(seq, lambda e, d=delta: self._key_nudge(which, d))
-        sc.bind("<Home>", lambda e: self._jump(which, "min"))
-        sc.bind("<End>", lambda e: self._jump(which, "max"))
-        sc.bind("<Button-1>", lambda e: sc.focus_set(), add="+")
-        return sc, left, right
+        return sc
 
     def _build_clip_card(self):
-        self.clip_card = self._card(self.main, "03  CLIP & EXPORT")
+        k = self.k
+        self.clip_card = self._card(self.main, "Clip & export", "cut", "No source yet")
         b = self.clip_card.body
-        b.columnconfigure(1, weight=1)
-        mrow = ReflowRow(b)
-        mrow.grid(row=1, column=0, columnspan=4, sticky="ew")
-        self.media_lbl = mrow.add(WrapLabel(mrow, textvariable=self.media_var, style="Card.TLabel", min_chars=14),
-                                  stretch=True, min_width=120)
-        mrow.add(self._btn(mrow, "Use local file\u2026", self.choose_local, padx=12, pady=4))
-        # in-app viewer: shows the frame at the Start/End handle while trimming and plays the preview
-        self.view_box = ttk.Frame(b, style="Card.TFrame")
-        self.view_box.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(10, 0))
-        self.view_box.columnconfigure(0, weight=1)
-        self.viewer = ttk.Label(self.view_box, style="CardMuted.TLabel", anchor="center")
-        self.viewer.grid(row=0, column=0, sticky="n")
+        b.columnconfigure(0, weight=1)
+        # big 16:9 viewer: placeholder, download progress, the frame under the handle, and the preview
+        self.view_box = ttk.Frame(b, style="Card.TFrame", width=10, height=int(200 * k))
+        self.view_box.grid(row=1, column=0, sticky="ew")
+        self.view_box.grid_propagate(False)
+        self.viewer = ttk.Label(self.view_box, style="CardMuted.TLabel", anchor="center", cursor="hand2")
+        self.viewer.place(x=0, y=0, relwidth=1, relheight=1)
+        self.viewer.bind("<Button-1>", lambda e: self._viewer_click())
+        self.view_box.bind("<Configure>", lambda e: self._on_view_box(e.width))
         self.view_var = tk.StringVar(value="")
-        self.view_lbl = ttk.Label(self.view_box, textvariable=self.view_var, style="CardMuted.TLabel", anchor="center")
-        self.view_lbl.grid(row=1, column=0, sticky="n", pady=(4, 0))
-        self.view_box.grid_remove()                     # appears once a file is loaded
-        WrapLabel(b, textvariable=self.info_var, style="CardMuted.TLabel").grid(row=3, column=0, columnspan=4, sticky="ew", pady=(4, 8))
-        self.start_scale, self.start_l, self.start_r = self._slider_row(b, 4, "Start", self.start_var, self.start_txt, "start")
-        self.end_scale, self.end_l, self.end_r = self._slider_row(b, 6, "End", self.end_var, self.end_txt, "end")
-        frow = ReflowRow(b)
-        frow.grid(row=8, column=0, columnspan=4, sticky="ew")
-        frow.add(ttk.Label(frow, text="Fine step", style="CardMuted.TLabel"))
-        frow.add(self._combo(frow, self.step_var, STEP_CHOICES, 12, self._on_step))
-        frow.add(WrapLabel(frow, text="Click a slider, then use the arrow keys (Shift = 10x)", style="CardMuted.TLabel"),
-                 stretch=True, newline=True)
-        ttk.Label(b, text="Output", style="CardMuted.TLabel").grid(row=9, column=0, columnspan=4, sticky="w", pady=(10, 0))
-        self._combo(b, self.export_mode_var, (MODE_COVER, MODE_VIDEO), 14, lambda: None).grid(row=10, column=0, columnspan=4, sticky="ew", pady=(2, 6))
+        self._view_w = 0
+        self._dl_frac: Optional[float] = None
+        # times row: START [< >]  |  CLIP LENGTH + step  |  [< >] END
+        times = ttk.Frame(b, style="Card.TFrame")
+        times.grid(row=2, column=0, sticky="ew", pady=(14, 0))
+        times.columnconfigure(1, weight=1)
+        sf, self.start_l, self.start_r = self._time_block(times, "Start", self.start_txt, "start", "w")
+        sf.grid(row=0, column=0, sticky="w")
+        mid = ttk.Frame(times, style="Card.TFrame")
+        mid.grid(row=0, column=1)
+        ttk.Label(mid, text="CLIP LENGTH", style="CardNote.TLabel").grid(row=0, column=0)
+        self.len_txt = tk.StringVar(value="—")
+        ttk.Label(mid, textvariable=self.len_txt, style="TimeMid.TLabel").grid(row=1, column=0)
+        self.step_combo = self._combo(mid, self.step_var, STEP_CHOICES, 11, self._on_step)
+        self.step_combo.grid(row=2, column=0, pady=(4, 0))
+        ef, self.end_l, self.end_r = self._time_block(times, "End", self.end_txt, "end", "e")
+        ef.grid(row=0, column=2, sticky="e")
+        self.wave = WaveTrim(b, self.theme, self._on_wave, self._key_nudge, scale=k)
+        self.wave.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        self.start_scale = self._hidden_scale(b, self.start_var, "start")
+        self.end_scale = self._hidden_scale(b, self.end_var, "end")
+        self.info_var.trace_add("write", lambda *_: None)
+        # output: Cover + audio | Trim video   and the export folder
         orow = ReflowRow(b)
-        orow.grid(row=11, column=0, columnspan=4, sticky="ew")
-        orow.add(ttk.Entry(orow, textvariable=self.out_var, width=8), stretch=True, min_width=140)
-        orow.add(self._btn(orow, "Browse\u2026", self.choose_output, padx=12, pady=4))
-        self.open_out_btn = orow.add(self._btn(orow, "Open folder", self.open_output_folder, padx=12, pady=4))
+        orow.grid(row=4, column=0, sticky="ew", pady=(14, 0))
+        self.mode_btns = {}
+        for mode, text in ((MODE_COVER, "Cover + audio"), (MODE_VIDEO, "Trim video")):
+            mb = orow.add(self._btn(orow, text, lambda m=mode: self.export_mode_var.set(m), padx=14, pady=6), stretch=True)
+            self.mode_btns[mode] = mb
+        self.out_btn = orow.add(self._btn(orow, self._short_folder(), self.choose_output, padx=14, pady=6))
+        self.open_out_btn = orow.add(self._btn(orow, "Open", self.open_output_folder, padx=14, pady=6))
+        self.out_var.trace_add("write", lambda *_: self.out_btn.set_text(self._short_folder()))
+        self._sync_mode_btns()
         brow = ReflowRow(b)
-        brow.grid(row=12, column=0, columnspan=4, sticky="ew", pady=(10, 0))
-        self.preview_btn = brow.add(self._btn(brow, "Preview clip", self.preview_clip, min_width=130), stretch=True)
-        self.export_btn = brow.add(self._btn(brow, "Export MP4", self.export, kind="primary", pady=9, min_width=130), stretch=True)
+        brow.grid(row=5, column=0, sticky="ew", pady=(14, 0))
+        self.preview_btn = brow.add(self._btn(brow, "Preview clip", self.preview_clip, min_width=130, pady=10), stretch=True)
+        self.export_btn = brow.add(self._btn(brow, "Export MP4", self.export, kind="primary", pady=10, min_width=130), stretch=True)
+        self.media_lbl = None
+
+    def _short_folder(self) -> str:
+        p = Path(self.out_var.get() or default_output_dir()).expanduser()
+        parts = p.parts
+        text = "\\".join(parts[-2:]) if sys.platform == "win32" else "/".join(parts[-2:])
+        return "□  " + (text if len(text) <= 26 else "…" + text[-25:]) if False else (text if len(text) <= 26 else "…" + text[-25:])
+
+    def _sync_mode_btns(self):
+        cur = self.export_mode_var.get()
+        for mode, b in getattr(self, "mode_btns", {}).items():
+            b.set_kind("primary" if mode == cur else "outline")
 
     def _build_caption_card(self):
-        self.cap_card = self._card(self.main, "04  CAPTION & COVER")
+        k = self.k
+        self.cap_card = self._card(self.main, "Caption", "spark",
+                                   "Auto-copies on export" if self.prefs.get("auto_copy") is not False else "")
         b = self.cap_card.body
         b.columnconfigure(0, weight=1)
-        self.caption_lbl = WrapLabel(b, textvariable=self.caption_var, style="Caption.TLabel", min_chars=12)
-        self.caption_lbl.grid(row=1, column=0, sticky="ew")
-        self._btn(b, "Copy caption", self.copy_caption, padx=14).grid(row=2, column=0, sticky="w", pady=(8, 10))
-        WrapLabel(b, text="Add suffix (replaces \u2605; empty = none)", style="CardMuted.TLabel").grid(row=3, column=0, sticky="ew")
-        ttk.Entry(b, textvariable=self.suffix_var, width=8).grid(row=4, column=0, sticky="w", pady=(2, 6), ipady=2)
-        self.cap_note = WrapLabel(b, text="Each export adds one line to captions.txt in the output folder.", style="CardMuted.TLabel")
-        self.cap_note.grid(row=5, column=0, sticky="ew")
+        box = RoundedPanel(b, self.theme, radius=18, pad=int(16 * k), shadow=False, fill_role="bg", under_role="surface")
+        box.grid(row=1, column=0, sticky="ew")
+        box.body.columnconfigure(0, weight=1)
+        box.body.configure(style="Well.TFrame")
+        self.cap_box = box
+        self.caption_lbl = WrapLabel(box.body, textvariable=self.caption_var, style="CaptionBig.TLabel", min_chars=12)
+        self.caption_lbl.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.cap_ready_var = tk.StringVar(value="")
+        self.cap_ready = ttk.Label(box.body, textvariable=self.cap_ready_var, style="WellOk.TLabel")
+        self.cap_ready.grid(row=1, column=0, sticky="w", pady=(12, 0))
+        self.copy_btn = self._btn(box.body, "Copy", self.copy_caption, kind="primary", padx=16, pady=5, bg_role="bg")
+        self.copy_btn.grid(row=1, column=1, sticky="e", pady=(12, 0))
+        # suffix chips + custom
+        kv = ttk.Frame(b, style="Card.TFrame")
+        kv.grid(row=2, column=0, sticky="ew", pady=(16, 0))
+        kv.columnconfigure(1, weight=1)
+        ttk.Label(kv, text="Suffix", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        chips = ttk.Frame(kv, style="Card.TFrame")
+        chips.grid(row=0, column=1, sticky="e")
+        self.suffix_btns = {}
+        for i, sym in enumerate(SUFFIX_CHIPS):
+            sb = self._btn(chips, sym if sym else "∅", lambda s=sym: self.suffix_var.set(s), padx=2, pady=3, min_width=32)
+            sb.grid(row=0, column=i, padx=(4, 0))
+            self.suffix_btns[sym] = sb
+        self.suffix_entry = ttk.Entry(chips, textvariable=self.suffix_var, width=4)
+        self.suffix_entry.grid(row=0, column=len(SUFFIX_CHIPS), padx=(6, 0))
+        ttk.Label(kv, text="Saved to", style="CardMuted.TLabel").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(kv, text="captions.txt", style="CardBoldSmall.TLabel").grid(row=1, column=1, sticky="e", pady=(10, 0))
+        self.cap_note = None
+        # cover choice
+        ttk.Label(b, text="COVER", style="CardNote.TLabel").grid(row=3, column=0, sticky="w", pady=(18, 8))
+        covers = ttk.Frame(b, style="Card.TFrame")
+        covers.grid(row=4, column=0, sticky="ew")
+        covers.columnconfigure(0, weight=1, uniform="cv")
+        covers.columnconfigure(1, weight=1, uniform="cv")
+        self.spotify_cover_btn = CoverOption(covers, self.theme, "Spotify", "Album cover", self.use_spotify_cover, scale=k)
+        self.spotify_cover_btn.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        self.custom_cover_btn = CoverOption(covers, self.theme, "Custom", "Choose…", self.choose_custom_cover, scale=k)
+        self.custom_cover_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
         self.cover_src_var = tk.StringVar(value="Cover: Spotify album cover")
-        self.cover_src_lbl = WrapLabel(b, textvariable=self.cover_src_var, style="Card.TLabel")
-        self.cover_src_lbl.grid(row=6, column=0, sticky="ew", pady=(12, 4))
-        crow = ReflowRow(b)
-        crow.grid(row=7, column=0, sticky="ew")
-        self.custom_cover_btn = crow.add(self._btn(crow, "Custom cover\u2026", self.choose_custom_cover, padx=12, pady=5))
-        self.spotify_cover_btn = crow.add(self._btn(crow, "Use Spotify cover", self.use_spotify_cover, padx=12, pady=5))
-        self.spotify_cover_btn.set_enabled(False)
-        self.cover_label = WrapLabel(b, style="CardMuted.TLabel", anchor="center", justify="center", min_chars=10,
-                                     text="The cover appears here after you fetch a track.")
-        self.cover_label.grid(row=8, column=0, sticky="n", pady=(10, 0))
+        self.cover_label = ttk.Label(b, style="CardMuted.TLabel")      # (no separate big preview: the hero shows the cover)
+        # recent exports
+        self.recent_frame = ttk.Frame(b, style="Card.TFrame")
+        self.recent_frame.grid(row=5, column=0, sticky="sew", pady=(18, 0))
+        self.recent_frame.columnconfigure(0, weight=1)
+        b.rowconfigure(5, weight=1)
+        self._render_recent()
+        self._cover_changed()
+
+    def _render_recent(self):
+        f = self.recent_frame
+        for c in f.winfo_children():
+            try:
+                c.destroy()
+            except tk.TclError:
+                pass
+        rec = self.prefs.get("recent_exports") or []
+        if not rec:
+            return
+        ttk.Label(f, text="RECENT EXPORTS", style="CardNote.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        now = time.time()
+        for i, r in enumerate(rec[:3]):
+            sep = ttk.Frame(f, style="Line.TFrame", height=1)
+            sep.grid(row=1 + 2 * i, column=0, columnspan=2, sticky="ew")
+            lbl = ttk.Label(f, text=r.get("name", ""), style="CardSmallText.TLabel", cursor="hand2")
+            lbl.grid(row=2 + 2 * i, column=0, sticky="w", pady=6)
+            path = r.get("path")
+            if path:
+                lbl.bind("<Button-1>", lambda e, p=path: self._reveal_recent(p))
+            ttk.Label(f, text=ago(now - float(r.get("time", now))), style="CardSmall.TLabel").grid(row=2 + 2 * i, column=1, sticky="e")
+
+    def _reveal_recent(self, path):
+        p = Path(path)
+        if p.exists() and self.reveal_file(p):
+            return
+        self.open_folder(p.parent if p.parent.exists() else Path(self.out_var.get()).expanduser())
+
+    # ------------------------------------------------------------------ top-bar actions
+    def _palette_menu(self, x: int, y: int):
+        m = tk.Menu(self.root, tearoff=0)
+        t = self.theme
+        try:
+            m.configure(bg=t.surface, fg=t.text, activebackground=t.text, activeforeground=t.surface, bd=0,
+                        font=(fonts.BODY, 11))
+        except tk.TclError:
+            pass
+        for name in self.palette_values():
+            m.add_radiobutton(label=name, variable=self.palette_var, value=name, command=self.on_palette)
+        m.add_separator()
+        m.add_command(label="New palette…", command=self.new_palette)
+        custom = self.palette_var.get() in self.prefs.custom_palettes()
+        m.add_command(label="Edit this palette…", command=self.edit_palette, state="normal" if custom else "disabled")
+        m.add_command(label="Delete this palette", command=self.delete_palette, state="normal" if custom else "disabled")
+        try:
+            m.tk_popup(x, y)
+        finally:
+            try:
+                m.grab_release()
+            except tk.TclError:
+                pass
+
+    def _on_toggle_mode(self, value: str):
+        self.mode_var.set(value)
+        self.on_mode()
+
+    def open_settings(self):
+        if self.settings_menu is not None:
+            self.settings_menu.close()
+            return
+        g = self.gear
+        try:
+            x = g.winfo_rootx() + g.winfo_width() - int(330 * self.k)
+            y = g.winfo_rooty() + g.winfo_height() + 8
+        except tk.TclError:
+            x = y = 100
+        self.settings_menu = SettingsMenu(self, x, y)
+
+    def set_option(self, key: str, value: bool):
+        self.prefs.update(**{key: bool(value)})
+        if key == "animations":
+            for w in self._walk(self.root):
+                if isinstance(w, RoundButton):
+                    w.animate = bool(value)
+        if key == "auto_copy":
+            self.cap_card.head.set_note("Auto-copies on export" if value else "")
+
+    def _walk(self, w):
+        for c in w.winfo_children():
+            yield c
+            yield from self._walk(c)
+
+    def _update_steps(self):
+        done = set()
+        if self.track:
+            done.add(0)
+        if self.media:
+            done.add(1)
+        if self._last_export:
+            done.add(2)
+        current = 0 if not self.track else (1 if not self.media else (2 if not self._last_export else 3))
+        try:
+            self.steps.set_state(done, current)
+        except (AttributeError, tk.TclError):
+            pass
 
     # ------------------------------------------------------------------- theming
     def current_dark(self) -> bool:
@@ -532,15 +772,31 @@ class App:
         s.configure("TFrame", background=t.bg)
         s.configure("Card.TFrame", background=t.surface)
         s.configure("Well.TFrame", background=t.bg)           # inside the rounded list wells
-        for name, bg, fg, font in (("TLabel", t.bg, t.text, (B, 12)), ("Muted.TLabel", t.bg, t.muted, (B, 12)),
-                                   ("Error.TLabel", t.bg, t.error, (B, 12)), ("Card.TLabel", t.surface, t.text, (B, 12)),
+        S = fonts.SOFT or B
+        k = getattr(self, "k", 1.0)
+        mid_col = ensure_contrast(t.accent if not dark else t.accent, t.surface, 3.0)
+        for name, bg, fg, font in (("TLabel", t.bg, t.text, (B, 12)), ("Muted.TLabel", t.bg, t.muted, (B, 11)),
+                                   ("Error.TLabel", t.bg, t.error, (B, 11)), ("Card.TLabel", t.surface, t.text, (B, 12)),
                                    ("CardMuted.TLabel", t.surface, t.muted, (B, 12)),
-                                   ("CardBold.TLabel", t.surface, t.text, (B, 14)),
+                                   ("CardSmall.TLabel", t.surface, t.muted, (B, 10)),
+                                   ("CardSmallText.TLabel", t.surface, t.text, (B, 10)),
+                                   ("CardBold.TLabel", t.surface, t.text, (S, 12)),
+                                   ("CardBoldSmall.TLabel", t.surface, t.text, (S, 11)),
+                                   ("CardOk.TLabel", t.surface, t.ok, (S, 11)),
                                    ("CardTitle.TLabel", t.surface, t.muted, (H, 10)),
+                                   ("CardHead.TLabel", t.surface, t.text, (H, 13)),
+                                   ("CardNote.TLabel", t.surface, t.muted, (S, 8)),
+                                   ("DialogTitle.TLabel", t.surface, t.text, (H, 16)),
                                    ("Caption.TLabel", t.surface, t.text, (B, 16)),
+                                   ("CaptionBig.TLabel", t.bg, t.text, (S, 16)),
+                                   ("Well.TLabel", t.bg, t.text, (B, 11)), ("WellMuted.TLabel", t.bg, t.muted, (B, 11)),
+                                   ("WellOk.TLabel", t.bg, ensure_contrast(t.ok, t.bg, 4.5), (S, 10)),
+                                   ("WellError.TLabel", t.bg, t.error, (S, 11)),
                                    ("Brand.TLabel", t.bg, t.text, (H, 22)),
-                                   ("Time.TLabel", t.surface, t.text, (B, 15))):
+                                   ("Time.TLabel", t.surface, t.text, (S, 17)),
+                                   ("TimeMid.TLabel", t.surface, mid_col, (S, 13))):
             s.configure(name, background=bg, foreground=fg, font=font)
+        s.configure("Line.TFrame", background=mix(t.text, t.surface, 0.9))
         # No outlines anywhere: every border colour equals the fill it surrounds; a focused field tints instead.
         # Rounded element images are re-rendered at the end of a palette fade (and every 4th frame), not every frame.
         if final or getattr(self, "_fade_i", 0) % 4 == 0:
@@ -567,7 +823,10 @@ class App:
         well = t.bg                                 # lists sit in a rounded, slightly inset "well"
         s.configure("Treeview", background=well, fieldbackground=well, foreground=t.text, rowheight=32,
                     borderwidth=0, relief="flat", bordercolor=well, lightcolor=well, darkcolor=well)
-        s.map("Treeview", background=[("selected", t.select_bg)], foreground=[("selected", t.select_fg)])
+        s.map("Treeview", background=[("selected", t.text)], foreground=[("selected", t.surface)])
+        s.configure("Rich.Treeview", background=well, fieldbackground=well, foreground=t.text,
+                    rowheight=int(46 * k), borderwidth=0, relief="flat", font=(S, 11))
+        s.map("Rich.Treeview", background=[("selected", t.text)], foreground=[("selected", t.surface)])
         head_bg = well
         s.configure("Treeview.Heading", background=head_bg, foreground=t.muted, relief="flat", padding=(8, 6),
                     font=(H, 9), bordercolor=head_bg, lightcolor=head_bg, darkcolor=head_bg)
@@ -678,7 +937,7 @@ class App:
 
             def walk(w):
                 for c in w.winfo_children():
-                    if isinstance(c, ttk.Label) and c is not self.thumb_label and c is not self.cover_label and c is not self.logo_label:
+                    if isinstance(c, ttk.Label) and c not in (self.thumb_label, self.cover_label, self.logo_label, self.viewer):
                         labels.append(c)
                     elif isinstance(c, (RoundButton, CardBadge)):
                         buttons.append(c)
@@ -782,10 +1041,11 @@ class App:
         return list(ALL_PALETTE_NAMES) + sorted(self.prefs.custom_palettes(), key=str.lower)
 
     def _refresh_palette_ui(self):
-        self.palette_combo.configure(values=self.palette_values())
-        custom = self.palette_var.get() in self.prefs.custom_palettes()
-        self.edit_pal_btn.set_enabled(custom)
-        self.del_pal_btn.set_enabled(custom)
+        try:
+            self.palette_pill.set_name(self.palette_var.get())
+            self.mode_toggle.set("Dark" if self.theme.dark else "Light")
+        except (AttributeError, tk.TclError):
+            pass
 
     def on_palette(self):
         if self.palette_var.get() not in self.palette_values():
@@ -809,8 +1069,8 @@ class App:
         if not messagebox.askyesno("Delete palette", f"Delete the palette \"{name}\"?"):
             return
         rest = [c.to_json() for n, c in self.prefs.custom_palettes().items() if n != name]
-        self.palette_var.set("Lavender Mist")
-        self.prefs.update(custom_palettes=rest, palette="Lavender Mist")
+        self.palette_var.set(DEFAULT_PALETTE)
+        self.prefs.update(custom_palettes=rest, palette=DEFAULT_PALETTE)
         self._refresh_palette_ui()
         self.apply_theme(animate=True)
         self.set_status(f"Deleted palette \"{name}\".")
@@ -847,6 +1107,65 @@ class App:
             self.set_status(f"BLUMOTEL was updated to the latest version ({note}).")
         self.root.after(15000, self._check_for_newer)
 
+    def version_label(self) -> str:
+        v = updater.installed_version(resource_path())
+        return f"Version {v[:7]}" if v else "Version: development copy"
+
+    def check_for_updates(self):
+        """Settings > Check for updates: ask GitHub now; if there is a newer version, offer to restart into it."""
+        if "update" in self._busy:
+            return
+        self._busy.add("update")
+        self.set_status("Checking for updates\u2026")
+        self.runner.run(lambda: updater.check_now(resource_path()), self._on_update_check,
+                        lambda e: self._on_update_check(("error", str(e))))
+
+    def _on_update_check(self, result):
+        self._busy.discard("update")
+        state, detail = result
+        if state == "current":
+            self.set_status("BLUMOTEL is up to date.")
+            self._toast("You're up to date", self.version_label())
+        elif state == "disabled":
+            self.set_status(detail)
+            self._toast("Updates are off", "This copy isn't installed from GitHub")
+        elif state == "error":
+            self.set_status("Could not check for updates: " + detail, error=True)
+            self._toast("Couldn't check for updates", "Check your internet connection and try again")
+        else:
+            self.set_status(f"A new version of BLUMOTEL is available ({detail[:7]}).")
+            if messagebox.askyesno("Update available", "A new version of BLUMOTEL is available.\n\n"
+                                   "Update now? BLUMOTEL will close, install it and open again."):
+                self.restart_to_update()
+            else:
+                self.set_status("A new version is available \u2014 it installs automatically next time you open BLUMOTEL.")
+
+    def _toast(self, title: str, sub: str):
+        try:
+            self.toast.show(title, sub, accent=self.hero.colors[2], ms=4000, animate=self.animations_on())
+        except (AttributeError, tk.TclError):
+            pass
+
+    def restart_to_update(self) -> bool:
+        """Start launch.py (which installs the update and reopens the app), then close this window."""
+        if getattr(sys, "frozen", False) or self._busy & {"download", "export"}:
+            messagebox.showinfo("Update", "Finish the current download or export first, then try again."
+                                if not getattr(sys, "frozen", False) else "Re-install BLUMOTEL to update this copy.")
+            return False
+        launcher = resource_path("launch.py")
+        exe = sys.executable
+        if sys.platform == "win32" and exe.lower().endswith("python.exe"):
+            alt = Path(exe).with_name("pythonw.exe")                # no console window
+            exe = str(alt) if alt.exists() else exe
+        try:
+            subprocess.Popen([exe, str(launcher)], cwd=str(resource_path()),
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+        except OSError as exc:
+            self.set_status(f"Could not restart BLUMOTEL: {exc}", error=True)
+            return False
+        self.on_close()
+        return True
+
     def _check_for_newer(self):
         def done(latest):
             if latest:
@@ -870,14 +1189,14 @@ class App:
         """Content size (incl. card padding) of each card plus the fixed top/bottom bars.
 
         ``flush`` forces Tk to finish pending geometry first (needed after a re-grid); the periodic safety check
-        skips it, because Tk keeps requested sizes current on its own and forcing it every tick made the app stutter."""
+        skips it, because Tk keeps requested sizes current on its own and forcing it every tick made the app stutter.
+        The hero, details and playlist sit in the scroll area, so they only count toward the width."""
         if flush:
             self.root.update_idletasks()
         pad = 2 * spec.card_pad
         size = lambda c: (c.body.winfo_reqwidth() + pad + c.extra_w, c.body.winfo_reqheight() + pad + c.extra_h)
-        sp = self.spotify_card
-        top_w = max(sp.body.winfo_reqwidth() + pad + sp.extra_w, self.header.winfo_reqwidth())
-        top_h = self.header.winfo_reqheight() + sp.body.winfo_reqheight() + pad + sp.extra_h
+        top_w = max(self.header.winfo_reqwidth(), int(560 * self.k))
+        top_h = self.header.winfo_reqheight()
         return size(self.yt_card), size(self.clip_card), size(self.cap_card), top_w, top_h, self.status_bar.winfo_reqheight()
 
     def _pick_spec(self, w: int, h: int) -> LayoutSpec:
@@ -886,15 +1205,12 @@ class App:
         return choose_spec(w, h, yt, clip, cap, tw, th, sh)
 
     def _apply_minsize(self, flush: bool = True):
-        """Never let the window get smaller than what its content needs (so nothing is cut off)."""
+        """Never let the window get narrower than its content needs (heights scroll instead of clipping)."""
         spec = self._spec or layout_for(self.root.winfo_width(), self.root.winfo_height())
-        yt, clip, cap, tw, th, sh = self._measure(spec, flush)
-        need_w, need_h = required_size(spec, yt, clip, cap, tw, th, sh)
         compact = layout_for(MIN_WIDTH, MIN_HEIGHT)
-        cw, _ = required_size(compact, *self._measure(compact, flush=False))
+        cw, _ = required_size(compact, *self._measure(compact, flush))
         sw, sh_ = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        want = (min(max(MIN_WIDTH, min(need_w, cw if spec.name == "compact" else need_w)), sw - 20),
-                min(max(MIN_HEIGHT, need_h), sh_ - 60))
+        want = (min(max(MIN_WIDTH, cw), sw - 20), min(MIN_HEIGHT, sh_ - 60))
         if getattr(self, "_min_applied", None) != want:
             self._min_applied = want
             self.root.minsize(*want)
@@ -915,60 +1231,68 @@ class App:
         if not force and spec == self._spec:
             return
         self._spec = spec
-        p, g = spec.outer_pad, spec.gap
-        self.header.grid_configure(padx=p, pady=(p, g))
-        self.spotify_card.grid_configure(padx=p, pady=(0, g), sticky="ew")
-        self.main_area.grid_configure(padx=p, pady=(0, g))
-        self.status_bar.grid_configure(padx=p, pady=(0, p))
+        p, g = spec.outer_pad + 8, spec.gap + 4
+        self.header.grid_configure(padx=p, pady=(p - 4, g))
+        self.main_area.grid_configure(padx=(p, p - 6), pady=(0, g - 4))
+        self.status_bar.grid_configure(padx=p, pady=(0, p - 6))
         for c in self._cards:
-            c.set_pad(spec.card_pad)
+            if c is not getattr(self, "cap_box", None):
+                c.set_pad(spec.card_pad + 4)
         m = self.main
         for c in range(3):
-            m.columnconfigure(c, weight=0, minsize=0)
-            m.rowconfigure(c, weight=0, minsize=0)
-        for card in (self.yt_card, self.clip_card, self.cap_card):
+            m.columnconfigure(c, weight=0, minsize=0, uniform="")
+        for r_ in range(6):
+            m.rowconfigure(r_, weight=0, minsize=0)
+        for card in (self.yt_card, self.clip_card, self.cap_card, self.hero, self.details_card, self.pl_frame):
             card.grid_forget()
+        cols = {"wide": 3, "medium": 2}.get(spec.name, 2)
+        self.hero.grid(row=0, column=0, columnspan=cols, sticky="ew", pady=(0, g))
+        if self.details_open:
+            self.details_card.grid(row=1, column=0, columnspan=cols, sticky="ew", pady=(0, g))
+        if self.playlist is not None:
+            self.pl_frame.grid(row=2, column=0, columnspan=cols, sticky="ew", pady=(0, g))
+        R = 3
         # Columns keep a fixed share of the extra space, so content changes (or a palette switch) never
         # make one card grow at the expense of the others.
         if spec.name == "wide":
             for c, wt in enumerate(WEIGHTS["wide"]):
                 m.columnconfigure(c, weight=wt, uniform="main")
-            m.rowconfigure(0, weight=1)
-            self.yt_card.grid(row=0, column=0, sticky="nsew", padx=(0, g))
-            self.clip_card.grid(row=0, column=1, sticky="nsew", padx=(0, g))
-            self.cap_card.grid(row=0, column=2, sticky="nsew")
+            m.rowconfigure(R, weight=1)
+            self.yt_card.grid(row=R, column=0, sticky="nsew", padx=(0, g))
+            self.clip_card.grid(row=R, column=1, sticky="nsew", padx=(0, g))
+            self.cap_card.grid(row=R, column=2, sticky="nsew")
         elif spec.name == "medium":
             for c, wt in enumerate(WEIGHTS["medium"]):
                 m.columnconfigure(c, weight=wt, uniform="main")
-            m.rowconfigure(1, weight=1)
-            self.yt_card.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=(0, g))
-            self.cap_card.grid(row=0, column=1, sticky="nsew", pady=(0, g))
-            self.clip_card.grid(row=1, column=1, sticky="nsew")
+            m.rowconfigure(R + 1, weight=1)
+            self.yt_card.grid(row=R, column=0, rowspan=2, sticky="nsew", padx=(0, g))
+            self.cap_card.grid(row=R, column=1, sticky="nsew", pady=(0, g))
+            self.clip_card.grid(row=R + 1, column=1, sticky="nsew")
         else:
             m.columnconfigure(0, weight=1, uniform="main")
             m.columnconfigure(1, weight=1, uniform="main")
-            m.rowconfigure(0, weight=3)
-            m.rowconfigure(1, weight=2)
-            self.yt_card.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=(0, g))
-            self.cap_card.grid(row=1, column=0, sticky="nsew", padx=(0, g))
-            self.clip_card.grid(row=1, column=1, sticky="nsew")
-        if spec.cover_px:
-            self.cover_label.grid()
-        else:
-            self.cover_label.grid_remove()
+            m.rowconfigure(R, weight=3)
+            m.rowconfigure(R + 1, weight=2)
+            self.yt_card.grid(row=R, column=0, columnspan=2, sticky="nsew", pady=(0, g))
+            self.cap_card.grid(row=R + 1, column=0, sticky="nsew", padx=(0, g))
+            self.clip_card.grid(row=R + 1, column=1, sticky="nsew")
         if spec.thumb_w:
             self.thumb_label.grid()
         else:
             self.thumb_label.grid_remove()
         self._render_cover()
         self._render_thumb(getattr(self, "_thumb_bytes", None))
-        if self._view_frame is not None:
-            self._show_frame(self._view_frame)          # re-fit the viewer to the new layout size
+        self._render_viewer()
         self._apply_minsize()
 
     # -------------------------------------------------------------- status/progress
     def _update_status_style(self):
-        self.status_label.configure(style="Error.TLabel" if getattr(self, "_status_error", False) else "Muted.TLabel")
+        err = getattr(self, "_status_error", False)
+        self.status_label.configure(style="Error.TLabel" if err else "Muted.TLabel")
+        dot = getattr(self, "status_dot", None)
+        if dot is not None:
+            dot.set_kind("error" if err else ("preview" if self.player.playing else
+                                              ("busy" if self._busy else ("ok" if self.track else "idle"))))
 
     def set_status(self, msg: str, error: bool = False):
         self._status_error = error
@@ -978,6 +1302,9 @@ class App:
     def _progress(self, msg: str, frac: Optional[float]):
         self.set_status(msg)
         self.progress.configure(value=frac or 0.0)
+        if "download" in self._busy:
+            self._dl_frac = frac or 0.0
+            self._render_viewer()
 
     def _set_busy(self, name: str, on: bool):
         (self._busy.add if on else self._busy.discard)(name)
@@ -985,11 +1312,15 @@ class App:
                    "export": self.export_btn}
         if name in buttons:
             buttons[name].set_enabled(not on)
+        if name == "download":
+            self._dl_frac = 0.0 if on else None
+            self._render_viewer()
         if {"download", "export"} & self._busy:
             self.cancel_btn.grid()
         else:
             self.cancel_btn.grid_remove()
             self.progress.configure(value=0)
+        self._update_status_style()
 
     def cancel_task(self):
         self.cancel.set()
@@ -1020,8 +1351,11 @@ class App:
                 path = ensure_env_template(folder)
             except OSError:
                 pass
-        messagebox.showinfo("Spotify setup", setup_message(self.env, path, self.auth.has_saved_login()))
-        self.open_folder(folder)
+        try:
+            SetupDialog(self, credential_status(self.env), REDIRECT_URI, self.auth.has_saved_login(), str(path))
+        except Exception:                                # no display / dialog failed: fall back to plain text
+            messagebox.showinfo("Spotify setup", setup_message(self.env, path, self.auth.has_saved_login()))
+            self.open_folder(folder)
 
     def fetch_track(self):
         """Fetch button: accepts a song link OR (optionally) a playlist link."""
@@ -1050,40 +1384,58 @@ class App:
 
             self.runner.run(work, self._on_playlist, self._on_track_error)
 
-    def _build_playlist_area(self, sb):
-        self.pl_frame = ttk.Frame(sb, style="Card.TFrame")
-        self.pl_frame.grid(row=4, column=0, sticky="ew", pady=(10, 0))
-        self.pl_frame.columnconfigure(0, weight=1)
-        self.pl_label = WrapLabel(self.pl_frame, text="", style="CardMuted.TLabel")
-        self.pl_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        srow = ReflowRow(self.pl_frame)
-        srow.grid(row=1, column=0, sticky="ew", pady=(0, 6))
-        srow.add(ttk.Label(srow, text="Search", style="CardMuted.TLabel"))
+    def _build_playlist_area(self, _unused=None):
+        """Full-width playlist card (appears after fetching a playlist link): search + All / Not clipped / Clipped."""
+        k = self.k
+        self.pl_frame = self._card(self.main, "Playlist", "list", "")
+        b = self.pl_frame.body
+        b.columnconfigure(0, weight=1)
+        self.pl_label = self.pl_frame.head            # its note shows "12 of 40 songs"
+        srow = ReflowRow(b)
+        srow.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         self.pl_query = tk.StringVar()
-        self.pl_search = srow.add(ttk.Entry(srow, textvariable=self.pl_query, width=10), stretch=True, min_width=160)
+        self.pl_search = srow.add(ttk.Entry(srow, textvariable=self.pl_query, width=10), stretch=True, min_width=200)
         self.pl_query.trace_add("write", lambda *_: self._filter_playlist())
-        self.pl_clear = srow.add(self._btn(srow, "Clear", lambda: self.pl_query.set(""), padx=12, pady=3))
-        srow.add(ttk.Label(srow, text="matches song, artist or album", style="CardMuted.TLabel"), newline=True)
+        self.pl_clear = srow.add(self._btn(srow, "Clear", lambda: self.pl_query.set(""), padx=12, pady=6))
+        self.pl_filter = "all"
+        self.pl_filter_btns = {}
+        for key, text in (("all", "All"), ("todo", "Not clipped"), ("done", "Clipped")):
+            self.pl_filter_btns[key] = srow.add(self._btn(srow, text, lambda kk=key: self._set_pl_filter(kk), padx=14, pady=6))
+        self._set_pl_filter("all", refresh=False)
         self.pl_box, self.pl_tree = self._list_well(
-            self.pl_frame, (("title", "Song", 200, True, "w"), ("artist", "Artist", 140, False, "w"),
-                            ("album", "Album", 140, False, "w"), ("year", "Year", 52, False, "w")), PLAYLIST_BOX_H)
+            b, (("title", "Song", 220, True, "w"), ("artist", "Artist", 160, False, "w"), ("album", "Album", 160, False, "w"),
+                ("year", "Year", 56, False, "w"), ("state", "", 90, False, "e")), PLAYLIST_BOX_H)
         self.pl_box.grid(row=2, column=0, sticky="ew")
         self.pl_tree.bind("<<TreeviewSelect>>", lambda e: self.on_select_playlist_track())
-        self.pl_frame.grid_remove()
+
+    def _set_pl_filter(self, key: str, refresh: bool = True):
+        self.pl_filter = key
+        for kk, b in self.pl_filter_btns.items():
+            b.set_kind("primary" if kk == key else "outline")
+        if refresh:
+            self._filter_playlist()
 
     def _filter_playlist(self):
-        """Show only songs whose title, any artist or album matches every word typed."""
+        """Show only songs whose title, any artist or album matches every word typed (and the clipped filter)."""
         if not self.playlist:
             return
         tracks = self.playlist.tracks
-        self._pl_indexes = filter_tracks(tracks, self.pl_query.get())
+        clipped = set(self.prefs.get("clipped_ids") or [])
+        idx = filter_tracks(tracks, self.pl_query.get())
+        if self.pl_filter == "todo":
+            idx = [i for i in idx if tracks[i].track_id not in clipped]
+        elif self.pl_filter == "done":
+            idx = [i for i in idx if tracks[i].track_id in clipped]
+        self._pl_indexes = idx
         self.pl_tree.delete(*self.pl_tree.get_children())
         for i in self._pl_indexes:
             t = tracks[i]
-            self.pl_tree.insert("", "end", iid=str(i), values=(t.title, t.caption_artist, t.album, t.year))
-        extra = f" ({self.playlist.skipped} non-song items skipped)" if self.playlist.skipped else ""
-        shown = f"{len(self._pl_indexes)} of {len(tracks)} songs" if self.pl_query.get().strip() else f"{len(tracks)} songs"
-        self.pl_label.configure(text=f"Playlist: {self.playlist.name}  \u2014  {shown}{extra}. Click a song to use it.")
+            self.pl_tree.insert("", "end", iid=str(i), values=(t.title, t.caption_artist, t.album, t.year,
+                                                               "\u2713 Clipped" if t.track_id in clipped else ""))
+        extra = f" \u00b7 {self.playlist.skipped} skipped" if self.playlist.skipped else ""
+        filtered = self.pl_query.get().strip() or self.pl_filter != "all"
+        shown = f"{len(self._pl_indexes)} of {len(tracks)} songs" if filtered else f"{len(tracks)} songs"
+        self.pl_label.set_note(f"{self.playlist.name} \u00b7 {shown}{extra}")
 
     def _hide_playlist(self):
         self.playlist = None
@@ -1095,6 +1447,8 @@ class App:
         self.pl_query.set("")
         self._filter_playlist()
         self.pl_frame.grid()
+        self._hero_playlist(info)
+        self._relayout(force=True)
         self._reveal(self.pl_box, PLAYLIST_BOX_H)
         self.set_status(f"Playlist loaded: {len(info.tracks)} songs. Search or click one to load its details.")
         if not info.tracks:
@@ -1131,8 +1485,11 @@ class App:
         self._cover_img = None
         if had_custom:
             self._clear_custom_cover()                  # a new song starts with its own album cover again
+        self.hero.set_cover(None)
         self._render_cover()
         self._on_field_edit()
+        self._hero_track()
+        self._update_steps()
         self.set_status(f"Spotify loaded: {track.title} \u2014 {track.caption_artist} ({track.year or 'no year'})."
                         + (" Custom cover cleared - using this song's album cover." if had_custom else ""))
         if not track.year:
@@ -1141,7 +1498,9 @@ class App:
         cache = app_data_dir() / "cache" / f"cover_{track.track_id or 'track'}.jpg"
         self.runner.run(lambda: fetch_cover(track.cover_url, cache), self._on_cover,
                         lambda e: self.set_status(f"Album cover unavailable: {e}", error=True))
-        self.search_youtube(auto=True)                  # find the song on YouTube straight away
+        if self.prefs.get("auto_search") is not False:
+            self.search_youtube(auto=True)              # find the song on YouTube straight away
+        self.yt_card.head.set_note("Searching\u2026" if self.prefs.get("auto_search") is not False else "Click Search")
 
     def active_cover_path(self) -> Optional[Path]:
         """The picture that will be used for exports: your custom cover if set, else the Spotify album cover."""
@@ -1184,37 +1543,55 @@ class App:
     def _cover_changed(self):
         custom = self.custom_cover is not None
         self.cover_src_var.set(f"Cover: {self.custom_cover_name} (custom)" if custom else "Cover: Spotify album cover")
-        self.spotify_cover_btn.set_enabled(custom)
         self._render_cover()
 
     def _on_cover(self, path: Path):
         self.cover_path = path
         self._cover_changed()
 
-    def _render_cover(self):
-        if not (Image and ImageTk) or not self._spec:
-            return
-        px = self._spec.cover_px
-        active = self.active_cover_path()
-        if not px or not active or not Path(active).exists():
-            return
+    def _open_image(self, path):
         try:
-            im = Image.open(active)
-            im.thumbnail((px, px))
-            im = round_corners(im, max(10, px // 9))                 # soft rounded artwork
-            self._photos["cover"] = ImageTk.PhotoImage(im)
-            self.cover_label.configure(image=self._photos["cover"], text="")
+            if path and Image and Path(path).exists():
+                im = Image.open(path)
+                im.load()
+                return im.convert("RGB")
         except Exception:
             pass
+        return None
+
+    def _render_cover(self):
+        """Cover choice cards (Spotify / Custom thumbnails) and the hero artwork + colours."""
+        custom = self.custom_cover is not None
+        sp = self._open_image(self.cover_path)
+        cu = self._open_image(self.custom_cover) if custom else None
+        try:
+            size = f"{sp.width} \u00d7 {sp.height}" if sp is not None else ("Album cover" if self.track else "After Fetch track")
+            self.spotify_cover_btn.set(hint=size, thumb=sp if sp is not None else False, selected=not custom)
+            name = self.custom_cover_name
+            self.custom_cover_btn.set(hint=(name if len(name) <= 18 else name[:17] + "\u2026") if custom else "Choose\u2026",
+                                      thumb=cu if cu is not None else False, selected=custom)
+            self.spotify_cover_btn.set_enabled(bool(self.track))
+        except (AttributeError, tk.TclError):
+            pass
+        art = cu if cu is not None else sp
+        if getattr(self, "_hero_art_key", None) != (str(self.custom_cover), str(self.cover_path)):
+            self._hero_art_key = (str(self.custom_cover), str(self.cover_path))
+            self.hero.set_cover(art)
+        if self.media and not self.media.has_video:
+            self._render_viewer()
 
     def _on_field_edit(self):
         edited_any = False
         for key, var in self._field_vars.items():
             edited = bool(self.baseline) and var.get().strip() != self.baseline.get(key, "").strip()
             edited_any = edited_any or edited
-            self.field_labels[key].configure(text=FIELD_LABELS[key] + ("  \u2022 edited" if edited else ""))
+            self.field_labels[key].configure(text=FIELD_LABELS[key].upper() + ("  \u2022 EDITED" if edited else ""))
         self.reset_btn.set_enabled(edited_any)
         self.update_caption()
+        if self.track:
+            self._hero_track()
+        else:
+            self.hero.set_content(meta=self._hero_meta())
 
     def reset_fields(self):
         for k, v in self.baseline.items():
@@ -1228,11 +1605,25 @@ class App:
         self.update_caption()
 
     def update_caption(self):
+        self._sync_suffix_chips()
         if not self.track:
             self.caption_var.set("Fetch a Spotify track to see the caption")
+            self._set_ready("")
             return
         cap = build_caption(self.title_var.get(), self.artist_var.get(), self.year_var.get(), self.suffix_var.get())
         self.caption_var.set(cap or "Caption incomplete \u2014 title, artist and year are required")
+        self._set_ready("\u25CF Ready" if cap else "")
+
+    def _set_ready(self, text: str):
+        try:
+            self.cap_ready_var.set(text)
+        except AttributeError:
+            pass
+
+    def _sync_suffix_chips(self):
+        cur = self.suffix_var.get()
+        for sym, b in getattr(self, "suffix_btns", {}).items():
+            b.set_kind("primary" if sym == cur else "outline")
 
     def current_caption(self) -> str:
         if not self.track:
@@ -1247,6 +1638,11 @@ class App:
         self.root.clipboard_clear()
         self.root.clipboard_append(cap)
         self.set_status("Caption copied to the clipboard.")
+        self._set_ready("\u25CF Copied")
+        try:
+            self.root.after(2500, lambda: self._set_ready("\u25CF Ready" if self.current_caption() else ""))
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------- YouTube
     def search_youtube(self, auto: bool = False):
@@ -1304,10 +1700,19 @@ class App:
         self.results = results
         self.selected = None
         self.tree.delete(*self.tree.get_children())
+        avatars = self._photos.setdefault("avatars", {})
+        size = int(34 * self.k)
+        font_path = fonts.font_paths()[0] if fonts.font_paths() else None
         for i, v in enumerate(results):
-            self.tree.insert("", "end", iid=str(i), values=(v.title, v.channel, v.duration_text))
+            ch = v.channel or "?"
+            if ch not in avatars and artkit is not None:
+                avatars[ch] = self._photo(artkit.avatar(ch, size, font_path))
+            kw = {"image": avatars[ch]} if avatars.get(ch) is not None else {}
+            self.tree.insert("", "end", iid=str(i), text="  " + v.title, values=(v.channel, v.duration_text), **kw)
         self.yt_title_var.set("No video selected")
         self.yt_meta_var.set("Click a result to see its thumbnail and details.")
+        note = f"{len(results)} results" + (" \u00b7 auto-searched" if getattr(self, "_search_auto", False) else "")
+        self.yt_card.head.set_note(note if results else "No results")
         if results:
             self.set_status(f"{len(results)} YouTube results via {via}. Pick the right version, then Download source.")
         else:
@@ -1343,7 +1748,7 @@ class App:
             return
         try:
             im = Image.open(BytesIO(data)).convert("RGB")
-            w = self._spec.thumb_w
+            w = int(120 * self.k)
             im = im.resize((w, int(w * 9 / 16)), Image.LANCZOS)
             im = round_corners(im, max(8, w // 16))
             self._photos["thumb"] = ImageTk.PhotoImage(im)
@@ -1415,6 +1820,7 @@ class App:
 
     def _on_downloaded(self, path: Path):
         self._set_busy("download", False)
+        self.download_btn.set_text("Downloaded \u2713")
         self.set_status("Download complete: " + Path(path).name)
         self.load_media(str(path))
 
@@ -1449,8 +1855,11 @@ class App:
         self.media = info
         self.media_var.set(Path(info.path).name)
         self.clip.set_duration(info.duration)      # start = 0, end = full duration
+        self.clip_card.head.set_note("Source " + format_time(to_ms(info.duration)))
         self._sync_clip()
         self._setup_viewer(info)
+        self._load_peaks(info)
+        self._update_steps()
         kind = "video" if info.has_video else "audio"
         self.set_status(f"Loaded {kind}: {format_time(to_ms(info.duration))}. Choose the start and end of your clip.")
 
@@ -1462,6 +1871,33 @@ class App:
 
     def _on_export_mode(self):
         self.prefs.update(export_mode=self.export_mode_var.get())
+        self._sync_mode_btns()
+
+    def _load_peaks(self, info: MediaInfo):
+        """Real waveform of the loaded file (computed in the background; a gentle placeholder until then)."""
+        self._peaks_token += 1
+        token = self._peaks_token
+        if artkit is not None:
+            self.wave.set_bars(artkit.placeholder_peaks(WAVE_BARS))
+        if not info.has_audio or artkit is None:
+            return
+
+        def done(pcm):
+            if token == self._peaks_token and pcm:
+                self.wave.set_bars(artkit.peaks(pcm, WAVE_BARS))
+
+        self.runner.run(lambda: read_audio_pcm(info.path), done, lambda e: None)
+
+    def _on_wave(self, which: str, sec: float):
+        """Dragging a handle on the waveform."""
+        if not self.clip.has_media:
+            return
+        if which == "start":
+            self.clip.set_start(to_ms(sec))
+        else:
+            self.clip.set_end(to_ms(sec))
+        self._sync_clip()
+        self._scrub(which)
 
     def _sync_clip(self):
         self._guard = True
@@ -1479,8 +1915,12 @@ class App:
                 b.set_enabled(has)
             if has:
                 self.info_var.set(f"Source {format_time(self.clip.duration_ms)}   Clip {format_time(self.clip.clip_ms)}")
+                self.len_txt.set(format_time(self.clip.clip_ms))
             else:
                 self.info_var.set("Source \u2014   Clip \u2014")
+                self.len_txt.set("\u2014")
+            self.wave.set_range(self.clip.start_s, self.clip.end_s, (self.clip.duration_ms or 0) / 1000.0)
+            self._render_viewer()
         finally:
             self._guard = False
 
@@ -1552,6 +1992,7 @@ class App:
             return
         self._scrub_token += 1                          # ignore any still frame that is on its way
         self.preview_btn.set_text("Stop preview")
+        self.preview_btn.set_kind("danger")
         sound = "" if self.player.has_audio_output or not self.media.has_audio else \
             " (no sound: ffplay was not found - install the full FFmpeg to hear previews)"
         self.set_status(f"Previewing {format_time(self.clip.start_ms)} \u2192 {format_time(self.clip.end_ms)}{sound}.",
@@ -1571,6 +2012,9 @@ class App:
             except Exception:
                 pass
         self.view_var.set(f"\u25B6  {format_time(to_ms(p.position()))}   /   end {format_time(self.clip.end_ms)}")
+        self.wave.set_playhead(p.position())
+        if not (self.media and self.media.has_video):
+            self._render_viewer()                       # audio only: move the playhead over the cover
         if p.finished:
             self.stop_clip_preview(status="Preview finished.")
             return
@@ -1588,8 +2032,12 @@ class App:
         self._shown_frame_no = None
         try:
             self.preview_btn.set_text("Preview clip")
+            self.preview_btn.set_kind("outline")
+            self.wave.set_playhead(None)
         except AttributeError:
             pass
+        self._update_status_style()
+        self._render_viewer()
         if was and self.media:
             self._scrub("start")                        # back to the first frame of the clip
         if status:
@@ -1597,30 +2045,85 @@ class App:
 
     # ------------------------------------------------------------------ viewer
     def _viewer_size(self):
-        w = self._spec.video_w if self._spec else 0
-        return (w, int(round(w * 9 / 16))) if w else None
+        w = int(getattr(self, "_view_w", 0) or 0)
+        return (w, int(round(w * 9 / 16))) if w > 40 else None
+
+    def _on_view_box(self, width: int):
+        """The viewer always fills the clip card's width at 16:9 (its height follows the width)."""
+        width = int(width)
+        if width <= 40 or width == self._view_w:
+            return
+        self._view_w = width
+        h = int(round(width * 9 / 16))
+        if int(self.view_box.cget("height") or 0) != h:
+            self.view_box.configure(height=h)
+        self._render_viewer()
+
+    def _viewer_click(self):
+        if self.media:
+            self.preview_clip()
+        elif "download" not in self._busy:
+            self.choose_local()
 
     def _setup_viewer(self, info: MediaInfo):
-        """Show the viewer for a new file: video -> its first frame; audio only -> the cover picture."""
+        """New file: video -> its first frame; audio only -> the cover picture."""
         self._view_frame = None
         self._decode_size = fit_size(info.width, info.height, *DECODE_BOX) if info.has_video else None
         if info.has_video:
-            self.view_box.grid()
             self.view_var.set("Loading the first frame\u2026")
             self._scrub("start")
-        elif self.active_cover_path():
-            self.view_box.grid()
-            self._show_cover_in_viewer()
-            self.view_var.set("Audio only \u2014 the cover is shown")
-        else:
-            self.view_box.grid_remove()
-        self.root.after(30, lambda: self._relayout(force=True))
+        self._render_viewer()
 
     def _show_cover_in_viewer(self):
+        self._render_viewer()
+
+    def _render_viewer(self):
+        """Draw the 16:9 box for the current state: empty, downloading, still frame / cover, or playing."""
+        box = self._viewer_size()
+        if not box or artkit is None or not hasattr(self, "viewer"):
+            return
+        t, k = self.theme, self.k
+        radius = int(18 * k)
+        font_path = (fonts.font_paths() or [None])[0]
         try:
-            path = self.active_cover_path()
-            if path and Image:
-                self._show_frame(Image.open(path).convert("RGB"))
+            if self._dl_frac is not None:
+                v = self.selected
+                img = artkit.progress_ring(box, self._dl_frac, radius=radius, page=t.surface,
+                                           title="Downloading source", sub=(v.title[:48] if v else ""),
+                                           font_path=font_path, scale=k)
+            elif not self.media:
+                img = artkit.placeholder(box, radius=radius, page=t.surface, fill=t.bg, line=mix(t.muted, t.bg, 0.45),
+                                         ink=t.text, muted=t.muted, title="No source yet",
+                                         sub="Download a YouTube result, or click here to use a file on this computer",
+                                         font_path=font_path, scale=k)
+            else:
+                frame = self._view_frame
+                if frame is None and not self.media.has_video:
+                    frame = self._open_image(self.active_cover_path())
+                dur = self.clip.duration_ms or 1
+                playing = self.player.playing
+                pos = (to_ms(self.player.position()) / dur) if playing else None
+                badge = (f"{self.media.width}\u00d7{self.media.height}" if self.media.has_video and self.media.width
+                         else "AUDIO")
+                img = artkit.compose_viewer(frame, box, radius=radius, page=t.surface, letterbox="#0E0B07",
+                                            file_label=Path(self.media.path).name, badge=badge, show_play=not playing,
+                                            playing=playing, time_left=format_time(self.clip.start_ms),
+                                            time_right=format_time(self.clip.end_ms),
+                                            rng=(self.clip.start_ms / dur, self.clip.end_ms / dur), pos=pos,
+                                            font_path=font_path, scale=k)
+        except Exception:
+            return
+        self._put_viewer(img)
+
+    def _put_viewer(self, img):
+        if not ImageTk:
+            return
+        try:
+            if self._view_photo is None or (self._view_photo.width(), self._view_photo.height()) != img.size:
+                self._view_photo = ImageTk.PhotoImage(img)
+                self.viewer.configure(image=self._view_photo)
+            else:
+                self._view_photo.paste(img)             # in place: no flicker during playback
         except Exception:
             pass
 
@@ -1663,27 +2166,9 @@ class App:
             self._scrub_kick()
 
     def _show_frame(self, im):
-        """Fit ``im`` into the rounded 16:9 viewer (letterboxed on the card's inset colour) and display it."""
+        """New still/playback frame: keep it and redraw the viewer with its overlays."""
         self._view_frame = im
-        box = self._viewer_size()
-        if not box or not (Image and ImageTk):
-            return
-        bw, bh = box
-        t = self.theme
-        canvas = Image.new("RGB", box, t.bg)
-        fw, fh = fit_size(im.width, im.height, bw, bh)
-        canvas.paste(im.resize((fw, fh), Image.BILINEAR), ((bw - fw) // 2, (bh - fh) // 2))
-        mask = self._view_mask.get(box)
-        if mask is None:
-            mask = round_corners(Image.new("RGB", box, "#FFFFFF"), max(10, bw // 22)).getchannel("A")
-            self._view_mask = {box: mask}
-        out = Image.new("RGBA", box, (0, 0, 0, 0))
-        out.paste(canvas, (0, 0), mask)
-        if self._view_photo is None or (self._view_photo.width(), self._view_photo.height()) != box:
-            self._view_photo = ImageTk.PhotoImage(out)
-            self.viewer.configure(image=self._view_photo)
-        else:
-            self._view_photo.paste(out)             # in place: no flicker during playback
+        self._render_viewer()
 
     def export(self):
         if "export" in self._busy:
@@ -1743,14 +2228,38 @@ class App:
             note = f"The video was saved, but captions.txt could not be updated: {exc}"
         self._last_export = Path(path)
         copied = ""
+        if self.prefs.get("auto_copy") is not False:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(caption)
+                copied = " Caption copied to the clipboard."
+            except tk.TclError:
+                pass
+        self.set_status(f"Export complete: {Path(path).name}.{copied} {note}")      # status bar + toast, no pop-up
+        self._remember_export(Path(path))
+        self._update_steps()
         try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(caption)
-            copied = " Caption copied to the clipboard."
-        except tk.TclError:
+            self.toast.show("Export complete", Path(path).name + (" \u00b7 caption copied" if copied else ""),
+                            accent=self.hero.colors[2], animate=self.animations_on())
+            self.export_btn.set_text("Exported \u2713")
+            self.root.after(2600, lambda: self.export_btn.set_text("Export MP4"))
+        except (AttributeError, tk.TclError):
             pass
-        self.set_status(f"Export complete: {Path(path).name}.{copied} {note}")      # status bar only - no pop-up
         self.play_export_chime()
+
+    def _remember_export(self, path: Path):
+        rec = [r for r in (self.prefs.get("recent_exports") or []) if r.get("path") != str(path)]
+        rec.insert(0, {"name": path.name, "path": str(path), "time": time.time()})
+        ids = list(self.prefs.get("clipped_ids") or [])
+        if self.track and self.track.track_id and self.track.track_id not in ids:
+            ids.append(self.track.track_id)
+        self.prefs.update(recent_exports=rec[:5], clipped_ids=ids)
+        try:
+            self._render_recent()
+            if self.playlist:
+                self._filter_playlist()
+        except (AttributeError, tk.TclError):
+            pass
 
     def play_export_chime(self):
         """Soft two-note chime when an export finishes (off with "export_sound": false in preferences.json)."""

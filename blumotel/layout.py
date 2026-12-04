@@ -47,7 +47,7 @@ def layout_for(width: int, height: int) -> LayoutSpec:
 
 # Column weights of each layout. The app grids the cards with these weights in one "uniform" group, so Tk gives
 # every column width in exactly this ratio - a card only gets (its weight / total) of the row, never "what it needs".
-WEIGHTS = {"wide": (5, 4, 3), "medium": (6, 5), "compact": (1, 1)}
+WEIGHTS = {"wide": (9, 11, 7), "medium": (6, 5), "compact": (1, 1)}   # wide: source | clip (widest) | caption
 
 
 def required_size(spec: LayoutSpec, yt, clip, cap, top_w: int, top_h: int, status_h: int):

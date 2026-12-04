@@ -29,8 +29,8 @@ It installs everything (using Homebrew; it asks first) and creates **BLUMOTEL.ap
 BLUMOTEL needs a free Spotify developer key, kept in a file called **`.env`**.
 
 1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and copy its **Client ID** and **Client Secret**.
-2. Click **Spotify setup** in BLUMOTEL. It opens the BLUMOTEL folder and creates a blank `.env` for you.
-3. Fill it in like `.env.example`, save it, and click **Fetch Track**. No restart needed.
+2. Click **Spotify setup** on the banner at the top of BLUMOTEL (or in the ⚙ menu). It shows which keys are found, creates a blank `.env` for you, and has a button to open the BLUMOTEL folder.
+3. Fill it in like `.env.example`, save it, and click **Fetch track**. No restart needed.
 
 **Playlists (optional):** in your Spotify app's settings, add `http://127.0.0.1:8888/callback` as a Redirect URI. BLUMOTEL asks you to sign in once. Spotify only shares songs from playlists you own or collaborate on.
 
@@ -40,10 +40,12 @@ BLUMOTEL needs a free Spotify developer key, kept in a file called **`.env`**.
 
 ## How to use
 
-1. **Track:** paste a Spotify song or playlist link and click **Fetch Track**. BLUMOTEL searches YouTube for the song automatically.
-2. **Source:** pick the right YouTube result and click **Download source**, or use a file from your computer.
-3. **Clip:** drag the **Start** and **End** sliders. The video jumps to that spot so you can see where you are. Click **Preview clip** to watch and hear it.
-4. **Export:** click **Export MP4**. A soft chime plays when it's done, and the caption is copied to your clipboard automatically. **Open folder** takes you to the video.
+1. **Track:** paste a Spotify song or playlist link in the banner and click **Fetch track**. The banner takes on the album cover's colours, and BLUMOTEL searches YouTube for the song automatically.
+2. **Source:** pick the right YouTube result and click **Download source** (or double-click it), or use **Local file…**.
+3. **Clip:** drag the two handles on the waveform. The big video preview jumps to that spot so you can see where you are; the ‹ › buttons fine-tune by the chosen step. Click the video or **Preview clip** to watch and hear it.
+4. **Export:** click **Export MP4**. A chime plays, a pop-up confirms it, and the caption is copied to your clipboard automatically. **Open** takes you to the video, and **Recent exports** lists your last few clips.
+
+The steps along the top (Track › Source › Clip & export › Caption) tick themselves off as you go. **Edit details** on the banner lets you change the title, artist, album or year.
 
 The caption looks like this:
 
@@ -58,7 +60,8 @@ Featured artists are moved out of the title, and labels like "Remastered" or "De
 ## Features
 
 - **Custom cover:** use your own picture instead of the Spotify album cover.
-- **Palettes:** pastel colour themes, Rainbow, or make your own. Light, Dark, or match your computer.
+- **Playlists:** search the list, and filter it by **Clipped** / **Not clipped** to see which songs you've already made.
+- **Palettes:** Xenora Night (default), pastel themes, Rainbow, or make your own, from the palette pill at the top. The ☀ / ☾ switch toggles Light and Dark; the ⚙ menu also has "match computer", the chime, auto-search and auto-copy switches.
 - **Fits any window:** the layout rearranges itself for small or large windows.
 - **Any language:** song titles with accents or other alphabets work fine.
 - **Updates itself:** see below.

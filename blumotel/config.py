@@ -150,7 +150,13 @@ DEFAULT_PREFS = {
     "custom_palettes": [],
     "animations": True,
     "export_sound": True,
+    "auto_search": True,
+    "auto_copy": True,
+    "recent_exports": [],
+    "clipped_ids": [],
 }
+MAX_RECENT = 5
+MAX_CLIPPED = 5000
 
 
 def sanitize_prefs(raw) -> dict:
@@ -177,6 +183,16 @@ def sanitize_prefs(raw) -> dict:
         prefs["animations"] = raw["animations"]
     if isinstance(raw.get("export_sound"), bool):
         prefs["export_sound"] = raw["export_sound"]
+    for key in ("auto_search", "auto_copy"):
+        if isinstance(raw.get(key), bool):
+            prefs[key] = raw[key]
+    rec = raw.get("recent_exports")
+    if isinstance(rec, list):
+        prefs["recent_exports"] = [r for r in rec if isinstance(r, dict) and isinstance(r.get("name"), str)
+                                   and isinstance(r.get("time"), (int, float))][:MAX_RECENT]
+    ids = raw.get("clipped_ids")
+    if isinstance(ids, list):
+        prefs["clipped_ids"] = [i for i in ids if isinstance(i, str) and i][-MAX_CLIPPED:]
     if raw.get("fine_step_ms") in (1, 10, 100, 1000):
         prefs["fine_step_ms"] = raw["fine_step_ms"]
     return prefs

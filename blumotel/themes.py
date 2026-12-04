@@ -11,10 +11,11 @@ from typing import Callable, Dict, Optional, Tuple
 
 MODE_LIGHT, MODE_DARK, MODE_SYSTEM = "Light", "Dark", "Match computer settings"
 MODES = (MODE_LIGHT, MODE_DARK, MODE_SYSTEM)
-DEFAULT_PALETTE = "Lavender Mist"
+DEFAULT_PALETTE = "Xenora Night"
 
 # Pastel accent colours; backgrounds/surfaces are derived from them.
 PALETTE_ACCENTS: Dict[str, str] = {
+    "Xenora Night": "#8088C8",
     "Rosewater": "#EDC2C8",
     "Lavender Mist": "#CFC3EE",
     "Sage Garden": "#BFD8C3",
@@ -27,6 +28,11 @@ PALETTE_ACCENTS: Dict[str, str] = {
     "Apricot Milk": "#F2D0AE",
 }
 PALETTE_NAMES = tuple(PALETTE_ACCENTS)
+# Palettes with hand-picked neutrals (the redesign's default): (light overrides, dark overrides)
+PALETTE_OVERRIDES = {
+    "Xenora Night": (dict(bg="#EEF0F6", surface="#FFFFFF", text="#0B0B12", muted="#6B6F82"),
+                     dict(bg="#07070C", surface="#12121C", text="#F3F4FA", muted="#A3A6BC")),
+}
 RAINBOW = "Rainbow"                      # special animated palette (neutral backgrounds, moving rainbow text/buttons)
 SPECIAL_PALETTES = (RAINBOW,)
 ALL_PALETTE_NAMES = PALETTE_NAMES + SPECIAL_PALETTES
@@ -180,6 +186,10 @@ def build_theme(palette: str, dark: bool, custom=None) -> Theme:
         return rainbow_theme(dark)
     if palette not in PALETTE_ACCENTS:
         palette = DEFAULT_PALETTE
+    over = PALETTE_OVERRIDES.get(palette)
+    if over:
+        accent = PALETTE_ACCENTS[palette] if not dark else "#A9CFF5"
+        return derive_theme(palette, dark, accent, **over[1 if dark else 0])
     return derive_theme(palette, dark, PALETTE_ACCENTS[palette])
 
 

@@ -10,7 +10,7 @@ from tkinter import ttk
 from tkinter import font as tkfont
 
 from . import fonts
-from .themes import INK, Theme, ensure_contrast, mix, rainbow_fill, rainbow_text_color
+from .themes import INK, Theme, contrast_ratio, ensure_contrast, mix, rainbow_fill, rainbow_text_color
 
 
 def round_rect_points(x1, y1, x2, y2, r):
@@ -28,8 +28,10 @@ class RoundedPanel(tk.Canvas):
     SHADOW_BOTTOM = 10
     SHADOW_LAYERS = 6
 
-    def __init__(self, master, theme: Theme, radius: int = 26, pad: int = 14, shadow: bool = True):
+    def __init__(self, master, theme: Theme, radius: int = 26, pad: int = 14, shadow: bool = True,
+                 fill_role: str = "surface", under_role: str = "bg"):
         super().__init__(master, highlightthickness=0, bd=0, width=10, height=10)
+        self.fill_role, self.under_role = fill_role, under_role
         self.radius, self.pad, self._theme = radius, pad, theme
         self.shadow = shadow
         self.mx = self.SHADOW_X if shadow else 0
@@ -89,7 +91,7 @@ class RoundedPanel(tk.Canvas):
                 smooth=True, fill=col, outline="", width=0, tags=("shape",))
         self._shape = self.create_polygon(
             round_rect_points(x1, y1, x2, y2, self.radius), smooth=True,
-            fill=self._theme.surface, outline="", width=0, tags=("shape",))                  # no outline
+            fill=getattr(self._theme, self.fill_role), outline="", width=0, tags=("shape",))     # no outline
         self.tag_lower("shape")
         # Never squeeze the body below what its content needs (that is what collapsed the card).
         self.itemconfigure(self._win, width=max(1, w - 2 * self.pad - self.extra_w, self.body.winfo_reqwidth()),
@@ -118,7 +120,7 @@ class RoundedPanel(tk.Canvas):
 
     def apply_theme(self, theme: Theme) -> None:
         self._theme = theme
-        self.configure(bg=theme.bg)
+        self.configure(bg=getattr(theme, self.under_role))
         self._on_canvas(None)
 
 
@@ -131,15 +133,18 @@ ARROWS = {"\u25C0": 1, "\u25B6": -1}       # left / right arrow labels -> drawn 
 
 
 class RoundButton(tk.Canvas):
-    """Squishy pill button with a soft "lip" underneath: it lifts on hover and sinks when pressed.
+    """Flat pill button (redesign): solid black/white pill, soft grey pill, or red "stop" pill.
 
-    kind: 'primary' (pastel fill), 'outline' (soft tinted pill), 'ghost' (no fill until hovered).
+    kind: 'primary'/'solid' (text-coloured fill), 'outline'/'soft' (soft field pill), 'ghost' (no fill until hovered),
+    'danger' (red, used while a preview is playing). ``bg_role`` forces the colour it sits on ("bg"/"surface").
     """
 
-    LIP = 3               # height of the 3-D lip below the pill
+    LIP = 0               # flat: no 3-D lip any more
+    DANGER = "#D93A43"
 
     def __init__(self, master, theme: Theme, text: str, command=None, kind: str = "outline",
-                 padx: int = 16, pady: int = 7, bold: bool = False, min_width: int = 0):
+                 padx: int = 16, pady: int = 7, bold: bool = False, min_width: int = 0, bg_role: str = ""):
+        self.bg_role = bg_role
         family, size = fonts.button_font(text)
         self._font = tkfont.Font(family=family, size=size, weight="normal")
         self.text, self.command, self.kind = text, command, kind
@@ -219,6 +224,11 @@ class RoundButton(tk.Canvas):
         self.configure(width=w)
         self._draw()
 
+    def set_kind(self, kind: str) -> None:
+        if kind != self.kind:
+            self.kind = kind
+            self._draw()
+
     @property
     def enabled(self) -> bool:
         return self._enabled
@@ -236,16 +246,24 @@ class RoundButton(tk.Canvas):
             if down:
                 fill = mix(fill, "#000000", 0.12)
             return fill, INK, (t.text if hover else t.outline)
-        if self.kind == "primary":
-            if down:
-                return t.hover, t.text, t.outline
-            if hover:
-                return t.accent, t.accent_fg, t.text
-            return t.accent, t.accent_fg, t.outline
+        if self.kind == "danger":
+            fill = mix(self.DANGER, "#000000", 0.12) if (hover or down) else self.DANGER
+            return fill, "#FFFFFF", fill
+        if self.kind in ("primary", "solid"):
+            fill = t.text
+            if hover or down:
+                fill = mix(t.text, t.accent, 0.22 if not down else 0.32)
+                if contrast_ratio(t.surface, fill) < 4.5:
+                    fill = t.text
+            return fill, t.surface, fill
         if self.kind == "ghost":
             return (t.hover if (hover or down) else self._parent_bg()), t.text, self._parent_bg()
-        rest = t.bg if self._on_card() else t.surface             # a soft tinted pill on whatever it sits on
-        return (t.hover if (hover or down) else rest), t.text, t.outline
+        under = self._parent_bg()
+        rest = t.bg if under == t.surface else t.surface         # a soft field-coloured pill on whatever it sits on
+        if (hover or down):
+            hov = mix(rest, t.text, 0.08 if not down else 0.13)
+            return (hov if contrast_ratio(t.text, hov) >= 4.5 else t.hover), t.text, t.outline
+        return rest, t.text, t.outline
 
     def lip_color(self, fill: str) -> str:
         """The darker 'under side' of the pill that gives it a soft 3-D, bubbly feel."""
@@ -282,17 +300,16 @@ class RoundButton(tk.Canvas):
         t = self._theme
         lip = self.LIP
         ph = h - lip                                            # pill height
-        # resting: 1px up; hovered: fully raised; pressed: sunk onto the lip
-        if self._down and self._enabled:
-            top = lip - 0.5
+        if lip:                                                  # (legacy 3-D look, unused while LIP == 0)
+            top = lip - 0.5 if (self._down and self._enabled) else 1.0 - (self._t if self._enabled else 0.0)
         else:
-            top = 1.0 - (self._t if self._enabled else 0.0)
+            top = 0.5                                            # flat pill: colour changes only
         # The canvas background matches whatever it sits on (card surface or window bg).
         pbg = self._parent_bg()
         if getattr(self, "_bg_now", None) != pbg:
             self._bg_now = pbg
             self.configure(bg=pbg)
-        if not (self._down and self._enabled):
+        if lip and not (self._down and self._enabled):
             self.create_polygon(round_rect_points(1, lip, w - 1, h - 1, (ph - 2) / 2), smooth=True,
                                 fill=self.lip_color(fill), outline="", width=0)                  # soft lip, no outline
         self.create_polygon(round_rect_points(1, top, w - 1, top + ph - 1, (ph - 2) / 2), smooth=True,
@@ -309,6 +326,8 @@ class RoundButton(tk.Canvas):
             self.create_text(w / 2, top + ph / 2, text=self.text, fill=text, font=self._font)
 
     def _parent_bg(self) -> str:
+        if self.bg_role:
+            return getattr(self._theme, self.bg_role)
         return self._theme.surface if self._on_card() else self._theme.bg
 
     def _on_card(self) -> bool:

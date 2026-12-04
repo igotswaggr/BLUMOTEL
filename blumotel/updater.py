@@ -238,6 +238,24 @@ def newer_version_available(app_dir: Path, fetch=_get) -> Optional[str]:
     return latest if latest != current else None
 
 
+def check_now(app_dir: Path, fetch=_get):
+    """For the "Check for updates" button: (state, detail).
+
+    state: "newer" (detail = newest version id), "current", "disabled" (no repo set up / not installed from
+    GitHub), or "error" (detail = what went wrong, e.g. no internet)."""
+    repo = repo_from_config(read_config(app_dir))
+    if not repo:
+        return "disabled", "Updates are not set up for this copy (update.json)."
+    current = installed_version(app_dir)
+    try:
+        latest = latest_version(repo, str(read_config(app_dir).get("branch") or "main"), fetch=fetch)
+    except Exception as exc:  # noqa: BLE001
+        return "error", str(exc)
+    if latest == current:
+        return "current", latest
+    return "newer", latest
+
+
 if __name__ == "__main__":                                  # python -m blumotel.updater [app_dir]
     import sys
     here = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent

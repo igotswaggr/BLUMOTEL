@@ -279,3 +279,23 @@ def start_preview(source: str, start: float, end: float, ffplay: Optional[str] =
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=_flags())
     except OSError as exc:
         raise MediaError(f"Could not start ffplay: {exc}") from exc
+
+
+PEAK_RATE = 2000          # samples per second decoded for the waveform (plenty for ~120 bars)
+
+
+def waveform_command(ffmpeg: str, source: str, rate: int = PEAK_RATE) -> List[str]:
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", source, "-vn", "-ac", "1", "-ar", str(rate),
+            "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"]
+
+
+def read_audio_pcm(source: str, ffmpeg: Optional[str] = None, rate: int = PEAK_RATE, timeout: int = 120) -> bytes:
+    """Mono 16-bit PCM of the whole file at a low sample rate (used to draw the waveform)."""
+    ffmpeg = ffmpeg or find_tool("ffmpeg")
+    if not ffmpeg:
+        raise MediaError(FFMPEG_HELP)
+    proc = subprocess.run(waveform_command(ffmpeg, str(source), rate), capture_output=True, timeout=timeout,
+                          creationflags=_flags())
+    if proc.returncode != 0 and not proc.stdout:
+        raise MediaError("Could not read the audio for the waveform.")
+    return proc.stdout
