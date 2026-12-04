@@ -256,11 +256,13 @@ def compose_viewer(frame: Optional[Image.Image], box: Tuple[int, int], *, radius
                    pos: Optional[float] = None, font_path: Optional[str] = None, scale: float = 1.0) -> Image.Image:
     """The 16:9 player picture: the frame (letterboxed) plus file/format pills, a big play button and a
     bottom bar with times, the chosen clip range and the playhead. Rounded, on the card colour."""
-    bw, bh = box
-    k = scale
     base = fit_into(frame, box, letterbox) if frame is not None else Image.new("RGB", box, letterbox)
-    img = base.convert("RGBA")
-    over = _shade(tuple(box)).copy()                                       # dark fade behind the bottom bar
+    img = Image.alpha_composite(base.convert("RGBA"), _shade(tuple(box)))   # dark fade behind the bottom bar
+    # pills, play button and the bar are drawn at 2x and scaled down, so their curves are smooth
+    X = 2
+    bw, bh = box[0] * X, box[1] * X
+    k = scale * X
+    over = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     d = ImageDraw.Draw(over)
     f_small = _font(font_path, max(10, int(11.5 * k)))
     f_bold = _font(font_path, max(10, int(11 * k)))
@@ -306,9 +308,9 @@ def compose_viewer(frame: Optional[Image.Image], box: Tuple[int, int], *, radius
         dot = max(5, int(6.5 * k))
         px = x1 + (x2 - x1) * p
         d.ellipse((px - dot, y - dot, px + dot, y + dot), fill=(255, 255, 255, 255))
-    img = Image.alpha_composite(img, over)
+    img = Image.alpha_composite(img, over.resize(tuple(box), Image.LANCZOS))
     out = Image.new("RGBA", box, hex_to_rgb(page) + (255,))
-    out.paste(img, (0, 0), _round_mask(box, radius))
+    out.paste(img, (0, 0), _round_mask(tuple(box), radius))
     return out
 
 

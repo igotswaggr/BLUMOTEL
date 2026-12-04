@@ -29,7 +29,47 @@ try:
 except Exception:  # pragma: no cover
     Image = ImageTk = artkit = None
 
+try:
+    from . import icons
+except Exception:  # pragma: no cover
+    icons = None
+
 WHITE, INK = "#FFFFFF", "#0B0B12"
+
+
+# ---- smooth drawing helpers: anti-aliased pictures when possible, plain canvas shapes otherwise (tests)
+def _put(cv: tk.Canvas, x, y, ph, tags=()) -> bool:
+    if ph is None:
+        return False
+    cv.create_image(int(round(x)), int(round(y)), image=ph, anchor="nw", tags=tags)
+    return True
+
+
+def pill(cv: tk.Canvas, x1, y1, x2, y2, color: str, radius=None, ring=None, ring_w=0, tags=()):
+    """Smooth rounded rectangle (radius defaults to a full pill)."""
+    w, h = int(round(x2 - x1)), int(round(y2 - y1))
+    ph = icons.tk_shape("pill", w, h, color, radius, ring, ring_w) if icons else None
+    if not _put(cv, x1, y1, ph, tags):
+        r = h / 2 if radius is None else radius
+        cv.create_polygon(round_rect_points(x1, y1, x2, y2, r), smooth=True, fill=color,
+                          outline=ring or "", width=ring_w if ring else 0, tags=tags)
+
+
+def circle(cv: tk.Canvas, x1, y1, x2, y2, color: str, ring=None, ring_w=0, tags=()):
+    w = int(round(x2 - x1))
+    ph = icons.tk_shape("circle", w, w, color, None, ring, ring_w) if icons else None
+    if not _put(cv, x1, y1, ph, tags):
+        if ring:
+            cv.create_oval(x1, y1, x2, y2, fill=ring, outline="", tags=tags)
+            x1, y1, x2, y2 = x1 + ring_w, y1 + ring_w, x2 - ring_w, y2 - ring_w
+        cv.create_oval(x1, y1, x2, y2, fill=color, outline="", tags=tags)
+
+
+def glyph(cv: tk.Canvas, name: str, cx, cy, size: int, color: str, bg=None, scale: float = 1.0, tags=()) -> bool:
+    """Anti-aliased icon centred on (cx, cy), optionally on a filled circle ``bg``. False if it could not be drawn."""
+    size = int(round(size))
+    ph = icons.tk_icon(name, size, color, bg, scale) if icons else None
+    return _put(cv, cx - size / 2, cy - size / 2, ph, tags)
 RED = "#E0464E"
 
 
@@ -226,7 +266,7 @@ class Hero(tk.Canvas):
         k = self.k
         tw = fnt.measure(text)
         h = h or int(22 * k)
-        self.create_polygon(round_rect_points(x, y, x + tw + 2 * padx * k, y + h, h / 2), smooth=True, fill=fill, outline="")
+        pill(self, x, y, x + tw + 2 * padx * k, y + h, fill)
         self.create_text(x + padx * k + tw / 2, y + h / 2, text=text, fill=fg, font=fnt)
         return tw + 2 * padx * k
 
@@ -314,7 +354,7 @@ class Hero(tk.Canvas):
             fg = mix(fg, fill, 0.55)
             ifg = mix(ifg, ifill, 0.55)
         tags = ("pills", p.tag)
-        self.create_polygon(round_rect_points(x, y, x + w, y + h, h / 2), smooth=True, fill=fill, outline="", tags=tags)
+        pill(self, x, y, x + w, y + h, fill, tags=tags)
         tx = x + w / 2
         if icon:
             ix = x + int(4 * k)
@@ -359,22 +399,23 @@ class StepNav(tk.Canvas):
         self.delete("all")
         t, k = self._theme, self.k
         w, h = int(self.cget("width")), int(self.cget("height"))
-        self.create_polygon(round_rect_points(1, 1, w - 1, h - 1, (h - 2) / 2), smooth=True, fill=t.surface, outline="")
+        pill(self, 0, 0, w, h, t.surface)
         x = int(5 * k)
         for i, (name, sw) in enumerate(zip(self.STEPS, self.widths)):
             on = i == self.current
             done = i in self.done and not on
             if on:
-                self.create_polygon(round_rect_points(x, int(5 * k), x + sw, h - int(5 * k), (h - 10 * k) / 2),
-                                    smooth=True, fill=t.text, outline="")
+                pill(self, x, int(5 * k), x + sw, h - int(5 * k), t.text)
             r = int(10 * k)
-            cx, cy = x + int(14 * k) + r, h / 2
+            cx, cy = x + int(14 * k) + r, h // 2
             circ = t.surface if on else (t.accent if done else t.bg)
-            self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=circ, outline="")
             if done:
-                self.create_line(cx - 4 * k, cy, cx - 1 * k, cy + 3 * k, cx + 4.5 * k, cy - 3.5 * k,
-                                 fill=t.accent_fg, width=max(2, 2 * k), capstyle="round", joinstyle="round")
+                if not glyph(self, "check", cx, cy, 2 * r, t.accent_fg, circ, 0.62):
+                    circle(self, cx - r, cy - r, cx + r, cy + r, circ)
+                    self.create_line(cx - 4 * k, cy, cx - 1 * k, cy + 3 * k, cx + 4.5 * k, cy - 3.5 * k,
+                                     fill=t.accent_fg, width=max(2, 2 * k), capstyle="round", joinstyle="round")
             else:
+                circle(self, cx - r, cy - r, cx + r, cy + r, circ)
                 self.create_text(cx, cy, text=str(i + 1), fill=t.text if on else t.muted, font=self.f_num)
             self.create_text(cx + r + int(8 * k), cy, text=name, anchor="w",
                              fill=t.surface if on else t.muted, font=self.f)
@@ -399,6 +440,8 @@ class IconChip(tk.Canvas):
         self.delete("all")
         t, s = self._theme, self.size
         fill, fg = chip_colors(t)
+        if glyph(self, self.glyph, s / 2, s / 2, s, fg, fill, 0.6):
+            return
         self.create_oval(1, 1, s - 1, s - 1, fill=fill, outline="")
         c, a = s / 2, s * 0.22
         if self.glyph == "play":
@@ -471,11 +514,14 @@ class ModeToggle(tk.Canvas):
         self.delete("all")
         t, k, d = self._theme, self.k, self.d
         w, h = int(self.cget("width")), int(self.cget("height"))
-        self.create_polygon(round_rect_points(1, 1, w - 1, h - 1, (h - 2) / 2), smooth=True, fill=t.surface, outline="")
+        pill(self, 0, 0, w, h, t.surface)
         fill, fg = chip_colors(t)
         for i, which in enumerate(("Light", "Dark")):
             x = int(4 * k) + i * d
             on = self.value == which
+            if glyph(self, "sun" if which == "Light" else "moon", x + d / 2, int(4 * k) + d / 2, d,
+                     fg if on else t.muted, fill if on else None, 0.62):
+                continue
             if on:
                 self.create_oval(x, int(4 * k), x + d, int(4 * k) + d, fill=fill, outline="")
             col = fg if on else t.muted
@@ -519,11 +565,10 @@ class ToggleSwitch(tk.Canvas):
         t, k = self._theme, self.k
         w, h = int(self.cget("width")), int(self.cget("height"))
         fill, fg = chip_colors(t)
-        self.create_polygon(round_rect_points(0, 0, w, h, h / 2), smooth=True,
-                            fill=fill if self.value else mix(t.outline, t.surface, 0.55), outline="")
-        r = h / 2 - 3 * k
-        cx = w - h / 2 if self.value else h / 2
-        self.create_oval(cx - r, h / 2 - r, cx + r, h / 2 + r, fill=fg if self.value else WHITE, outline="")
+        pill(self, 0, 0, w, h, fill if self.value else mix(t.outline, t.surface, 0.55))
+        r = int(h / 2 - 3 * k)
+        cx = w - h // 2 if self.value else h // 2
+        circle(self, cx - r, h // 2 - r, cx + r, h // 2 + r, fg if self.value else WHITE)
 
 
 class StatusDot(tk.Canvas):
@@ -551,8 +596,7 @@ class StatusDot(tk.Canvas):
         self.delete("all")
         s = int(self.cget("width"))
         c = self.color()
-        self.create_oval(1, 1, s - 1, s - 1, fill=mix(c, self._theme.bg, 0.75), outline="")
-        self.create_oval(s * 0.25, s * 0.25, s * 0.75, s * 0.75, fill=c, outline="")
+        circle(self, 0, 0, s, s, c, ring=mix(c, self._theme.bg, 0.75), ring_w=s * 0.25)
 
 
 # ========================================================================================= WaveTrim
@@ -662,12 +706,12 @@ class WaveTrim(tk.Canvas):
         if not self.enabled:
             return
         for sec, key in ((self.start, "start"), (self.end, "end")):
-            x = self._x(sec)
-            self.create_line(x, 2, x, h - 2, fill=t.text, width=max(2, 2.5 * k))
-            r = int(8 * k)
-            cy = h / 2
-            self.create_oval(x - r - 3, cy - r - 3, x + r + 3, cy + r + 3, fill=t.surface, outline="")
-            self.create_oval(x - r, cy - r, x + r, cy + r, fill=t.text, outline="")
+            x = int(round(self._x(sec)))
+            lw = max(2, int(round(2.5 * k)))
+            pill(self, x - lw / 2, 1, x - lw / 2 + lw, h - 1, t.text)                  # handle bar (rounded ends)
+            r = int(8 * k) + 3
+            cy = h // 2
+            circle(self, x - r, cy - r, x + r, cy + r, t.text, ring=t.surface, ring_w=3)
         if ph is not None:
             x = self._x(self.playhead)
             self.create_line(x, 0, x, h, fill=RED, width=max(2, 2 * k))
@@ -727,8 +771,8 @@ class CoverOption(tk.Canvas):
         w = max(int(self.winfo_width()), int(self.cget("width")))
         h = int(self.cget("height"))
         fill = t.bg
-        self.create_polygon(round_rect_points(2, 2, w - 2, h - 2, int(16 * k)), smooth=True, fill=fill,
-                            outline=t.text if self.selected else "", width=2 if self.selected else 0)
+        pill(self, 1, 1, w - 1, h - 1, fill, radius=int(16 * k), ring=t.text if self.selected else None,
+             ring_w=2 if self.selected else 0)
         s = h - int(20 * k)
         x0, y0 = int(10 * k), int(10 * k)
         if self.thumb is not None and artkit is not None:
@@ -738,9 +782,9 @@ class CoverOption(tk.Canvas):
             except Exception:
                 self._photo = None
         else:
-            self.create_polygon(round_rect_points(x0, y0, x0 + s, y0 + s, int(10 * k)), smooth=True,
-                                fill=mix(t.bg, t.text, 0.06), outline="")
-            self.create_text(x0 + s / 2, y0 + s / 2, text="+", fill=t.muted, font=font("soft", 14))
+            pill(self, x0, y0, x0 + s, y0 + s, mix(t.bg, t.text, 0.06), radius=int(10 * k))
+            if not glyph(self, "plus", x0 + s / 2, y0 + s / 2, int(s * 0.6), t.muted):
+                self.create_text(x0 + s / 2, y0 + s / 2, text="+", fill=t.muted, font=font("soft", 14))
         col_t = t.text if self._enabled else t.disabled_fg
         self.create_text(x0 + s + int(10 * k), h / 2 - int(8 * k), text=self.title, anchor="w", fill=col_t, font=self.f_t)
         self.create_text(x0 + s + int(10 * k), h / 2 + int(10 * k), text=self.hint, anchor="w", fill=t.muted, font=self.f_h)
@@ -807,12 +851,13 @@ class Toast(tk.Canvas):
         w, h = int(self.cget("width")), int(self.cget("height"))
         fill, fg = chip_colors(t)
         self.configure(bg=t.bg)
-        self.create_polygon(round_rect_points(1, 1, w - 1, h - 1, int(22 * k)), smooth=True, fill=fill, outline="")
+        pill(self, 0, 0, w, h, fill, radius=int(22 * k))
         r = int(22 * k)
-        cx, cy = int(18 * k) + r, h / 2
-        self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=self.accent, outline="")
-        self.create_line(cx - 8 * k, cy, cx - 2 * k, cy + 6 * k, cx + 9 * k, cy - 7 * k, fill=WHITE,
-                         width=max(2, 3 * k), capstyle="round", joinstyle="round")
+        cx, cy = int(18 * k) + r, h // 2
+        if not glyph(self, "check", cx, cy, 2 * r, WHITE, self.accent, 0.6):
+            self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=self.accent, outline="")
+            self.create_line(cx - 8 * k, cy, cx - 2 * k, cy + 6 * k, cx + 9 * k, cy - 7 * k, fill=WHITE,
+                             width=max(2, 3 * k), capstyle="round", joinstyle="round")
         tx = cx + r + int(14 * k)
         self.create_text(tx, cy - int(10 * k), text=self.title, anchor="w", fill=fg, font=self.f_t)
         self.create_text(tx, cy + int(11 * k), text=self.sub, anchor="w", fill=mix(fg, fill, 0.32), font=self.f_s)
@@ -862,16 +907,19 @@ class PalettePill(tk.Canvas):
         self.delete("all")
         t, k = self._theme, self.k
         w, h = self._want_w(), int(self.cget("height"))
-        self.create_polygon(round_rect_points(1, 1, w - 1, h - 1, (h - 2) / 2), smooth=True, fill=t.surface, outline="")
+        pill(self, 0, 0, w, h, t.surface)
         r = int(8 * k)
-        cx, cy = int(16 * k) + r, h / 2
+        cx, cy = int(16 * k) + r, h // 2
         cols = (t.accent, mix(t.accent, t.text, 0.45), mix(t.accent, t.surface, 0.5), t.text)
-        for i, c in enumerate(cols):                                   # little four-colour swatch
-            self.create_arc(cx - r, cy - r, cx + r, cy + r, start=90 * i, extent=90, fill=c, outline="")
+        ph = icons.tk_swatch(2 * r, cols) if icons else None
+        if not _put(self, cx - r, cy - r, ph):
+            for i, c in enumerate(cols):                               # little four-colour swatch
+                self.create_arc(cx - r, cy - r, cx + r, cy + r, start=90 * i, extent=90, fill=c, outline="")
         self.create_text(cx + r + int(10 * k), cy, text=self.name, anchor="w", fill=t.text, font=self.f)
         ax = w - int(18 * k)
-        a = 3.5 * k
-        self.create_polygon(ax - a, cy - a / 2, ax + a, cy - a / 2, ax, cy + a / 1.2, fill=t.muted, outline="")
+        if not glyph(self, "caret", ax, cy, int(16 * k), t.muted):
+            a = 3.5 * k
+            self.create_polygon(ax - a, cy - a / 2, ax + a, cy - a / 2, ax, cy + a / 1.2, fill=t.muted, outline="")
 
 
 class IconButton(tk.Canvas):
@@ -906,6 +954,8 @@ class IconButton(tk.Canvas):
         t = self._theme
         s = int(self.cget("width"))
         fill = mix(t.surface, t.text, 0.07) if self._hover else t.surface
+        if glyph(self, self.glyph, s / 2, s / 2, s, t.text, fill, 0.56):
+            return
         self.create_oval(1, 1, s - 1, s - 1, fill=fill, outline="")
         c = s / 2
         if self.glyph == "gear":

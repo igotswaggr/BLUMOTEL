@@ -10,6 +10,11 @@ from tkinter import ttk
 from tkinter import font as tkfont
 
 from . import fonts
+try:
+    from . import icons
+    from .icons import TEXT_ICONS
+except Exception:  # pragma: no cover
+    icons, TEXT_ICONS = None, {}
 from .themes import INK, Theme, contrast_ratio, ensure_contrast, mix, rainbow_fill, rainbow_text_color
 
 
@@ -299,7 +304,7 @@ class RoundButton(tk.Canvas):
         fill, text, outline = self.colors()
         t = self._theme
         lip = self.LIP
-        ph = h - lip                                            # pill height
+        ph = h - lip                                      # pill height
         if lip:                                                  # (legacy 3-D look, unused while LIP == 0)
             top = lip - 0.5 if (self._down and self._enabled) else 1.0 - (self._t if self._enabled else 0.0)
         else:
@@ -317,7 +322,11 @@ class RoundButton(tk.Canvas):
         if self._focus:
             self.create_polygon(round_rect_points(3, top + 2, w - 3, top + ph - 3, (ph - 6) / 2), smooth=True,
                                 fill="", outline=t.text, width=1.5)
-        if self.text in ARROWS:                      # draw arrow shapes: the bundled fonts have no arrow glyphs
+        name = TEXT_ICONS.get(self.text) if icons else None
+        img = icons.tk_icon(name, int(ph * 0.62), text) if name else None
+        if img is not None:                          # crisp anti-aliased symbol (arrows, star, heart, note...)
+            self.create_image(int(round(w / 2)), int(round(top + ph / 2)), image=img, anchor="center")
+        elif self.text in ARROWS:                    # draw arrow shapes: the bundled fonts have no arrow glyphs
             cx, cy, a = w / 2, top + ph / 2, ph * 0.16
             d = ARROWS[self.text]
             self.create_line(cx + d * a * 0.6, cy - a, cx - d * a * 0.6, cy, cx + d * a * 0.6, cy + a,

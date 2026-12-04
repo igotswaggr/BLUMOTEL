@@ -382,7 +382,7 @@ class App:
         if not self.track:
             return
         rest = "  ·  ".join(x for x in (self.album_var.get(),) if x)
-        self.hero.set_content(eyebrow="Now clipping", tags=["Spotify ✓"] + ([self.year_var.get()] if self.year_var.get() else []),
+        self.hero.set_content(eyebrow="Now clipping", tags=["Spotify"] + ([self.year_var.get()] if self.year_var.get() else []),
                               title=self.title_var.get() or self.track.title,
                               sub_bold=self.artist_var.get(), sub_rest=("  ·  " + rest) if rest else "",
                               buttons=["refetch", "edit", "reset"], meta=self._hero_meta())
@@ -457,7 +457,7 @@ class App:
         srow.add(e, stretch=True, min_width=180)
         self.search_btn = srow.add(self._btn(srow, "Search", self.search_youtube, kind="primary", padx=18, pady=8))
 
-        tf, self.tree = self._list_well(b, (("channel", "Channel", 110, False, "w"), ("length", "Length", 64, False, "e")),
+        tf, self.tree = self._list_well(b, (("channel", "Channel", 140, False, "w"), ("length", "Length", 64, False, "e")),
                                         int(300 * k), show="tree")
         self.tree.column("#0", width=230, minwidth=120, stretch=True, anchor="w")
         tf.grid(row=2, column=0, sticky="nsew", pady=(12, 10))
@@ -825,7 +825,7 @@ class App:
                     borderwidth=0, relief="flat", bordercolor=well, lightcolor=well, darkcolor=well)
         s.map("Treeview", background=[("selected", t.text)], foreground=[("selected", t.surface)])
         s.configure("Rich.Treeview", background=well, fieldbackground=well, foreground=t.text,
-                    rowheight=int(46 * k), borderwidth=0, relief="flat", font=(S, 11))
+                    rowheight=int(38 * k), borderwidth=0, relief="flat", font=(S, 11))
         s.map("Rich.Treeview", background=[("selected", t.text)], foreground=[("selected", t.surface)])
         head_bg = well
         s.configure("Treeview.Heading", background=head_bg, foreground=t.muted, relief="flat", padding=(8, 6),
@@ -1700,15 +1700,8 @@ class App:
         self.results = results
         self.selected = None
         self.tree.delete(*self.tree.get_children())
-        avatars = self._photos.setdefault("avatars", {})
-        size = int(34 * self.k)
-        font_path = fonts.font_paths()[0] if fonts.font_paths() else None
         for i, v in enumerate(results):
-            ch = v.channel or "?"
-            if ch not in avatars and artkit is not None:
-                avatars[ch] = self._photo(artkit.avatar(ch, size, font_path))
-            kw = {"image": avatars[ch]} if avatars.get(ch) is not None else {}
-            self.tree.insert("", "end", iid=str(i), text="  " + v.title, values=(v.channel, v.duration_text), **kw)
+            self.tree.insert("", "end", iid=str(i), text=v.title, values=(v.channel, v.duration_text))
         self.yt_title_var.set("No video selected")
         self.yt_meta_var.set("Click a result to see its thumbnail and details.")
         note = f"{len(results)} results" + (" \u00b7 auto-searched" if getattr(self, "_search_auto", False) else "")
