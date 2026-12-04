@@ -149,6 +149,7 @@ DEFAULT_PREFS = {
     "fine_step_ms": 100,
     "custom_palettes": [],
     "animations": True,
+    "export_sound": True,
 }
 
 
@@ -174,6 +175,8 @@ def sanitize_prefs(raw) -> dict:
         prefs["export_mode"] = raw["export_mode"]
     if isinstance(raw.get("animations"), bool):
         prefs["animations"] = raw["animations"]
+    if isinstance(raw.get("export_sound"), bool):
+        prefs["export_sound"] = raw["export_sound"]
     if raw.get("fine_step_ms") in (1, 10, 100, 1000):
         prefs["fine_step_ms"] = raw["fine_step_ms"]
     return prefs

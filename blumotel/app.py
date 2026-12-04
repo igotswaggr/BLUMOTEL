@@ -29,7 +29,7 @@ from .custom_palettes import CustomPalette
 from .metadata import MAX_SUFFIX_LEN, TrackMetadata, build_caption, filter_tracks, parse_spotify_link
 from .palette_editor import PaletteEditor
 from .player import DECODE_BOX, ClipPlayer, fit_size, grab_frame
-from . import updater
+from . import sound, updater
 from .spotify_auth import AuthError, SpotifyUserAuth
 from . import splash as splash_plan
 from .spotify import PlaylistInfo, SpotifyClient, SpotifyError
@@ -1750,7 +1750,17 @@ class App:
         except tk.TclError:
             pass
         self.set_status(f"Export complete: {Path(path).name}.{copied} {note}")      # status bar only - no pop-up
+        self.play_export_chime()
 
+    def play_export_chime(self):
+        """Soft two-note chime when an export finishes (off with "export_sound": false in preferences.json)."""
+        if self.prefs.get("export_sound") is False:
+            return
+        if not sound.play_chime():
+            try:
+                self.root.bell()                        # no sound player available: at least the system beep
+            except tk.TclError:
+                pass
     def open_output_folder(self):
         """Open the export folder; if this session exported a video there, show it selected."""
         folder = Path(self.out_var.get()).expanduser()

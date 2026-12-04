@@ -1,4 +1,4 @@
-"""BLUMOTEL entry point (double-click the BLUMOTEL shortcut / BLUMOTEL.bat, or run the built EXE)."""
+"""BLUMOTEL app entry point. Normally started by launch.py (via the BLUMOTEL shortcut, BLUMOTEL.bat or BLUMOTEL.app)."""
 import sys
 import traceback
 

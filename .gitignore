@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+build/
+dist/
+.env
+_env
+*.partial.mp4
+.venv/
+venv/
+.blumotel_version
+.blumotel_manifest.json
+.blumotel_updated
+.update-*/

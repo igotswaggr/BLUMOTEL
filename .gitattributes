@@ -1,0 +1,9 @@
+# Windows needs CRLF in .bat files, macOS needs LF in shell scripts - keep them that way on every checkout.
+*.bat     text eol=crlf
+*.command text eol=lf
+*.sh      text eol=lf
+*.py      text eol=lf
+*.png     binary
+*.ico     binary
+*.icns    binary
+*.ttf     binary
