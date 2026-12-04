@@ -60,9 +60,17 @@ if "!HAVEFF!"=="0" (
 
 rem ---- 3. BLUMOTEL files: from this folder, or downloaded from GitHub ----------
 if not exist "%DEST%" mkdir "%DEST%"
+rem An open BLUMOTEL keeps its font files locked, so close any copy running from the install folder first.
+call :closeold
 if exist "%HERE%blumotel_app.py" (
   echo  [3/6] Copying BLUMOTEL...
-  robocopy "%HERE%." "%DEST%" /E /XD __pycache__ build dist tests tools installer .git .venv /XF *.zip /NFL /NDL /NJH /NJS /NP >nul
+  rem /R:2 /W:1 = retry a locked file twice, 1 s apart - the default is a million retries 30 s apart, which looks frozen
+  robocopy "%HERE%." "%DEST%" /E /R:2 /W:1 /XD __pycache__ build dist tests tools installer .git .venv /XF *.zip /NFL /NDL /NJH /NJS /NP
+  if errorlevel 8 (
+    echo  [!] Some files could not be copied. Close BLUMOTEL ^(also check Task Manager for pythonw.exe^) and run this again.
+    pause
+    exit /b 1
+  )
 ) else (
   if not "!REPO:YOUR-GITHUB-USERNAME=!"=="!REPO!" (
     echo  [!] This BLUMOTEL.bat does not know which GitHub repository to download from.
@@ -97,6 +105,10 @@ echo.
 echo  Done! Opening BLUMOTEL... (next time use the Desktop / Start-menu shortcut)
 start "" "%DEST%\.venv\Scripts\pythonw.exe" "%DEST%\launch.py"
 timeout /t 3 >nul
+exit /b 0
+
+:closeold
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=$env:DEST; $p=@(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^pythonw?(\.exe)?$' -and $_.CommandLine -and $_.CommandLine.IndexOf($d, [StringComparison]::OrdinalIgnoreCase) -ge 0 }); if ($p.Count) { Write-Host '  Closing the BLUMOTEL that is already open...'; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1 }"
 exit /b 0
 
 :copyenv

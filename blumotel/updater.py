@@ -158,8 +158,13 @@ def apply_files(app_dir: Path, files: Dict[str, bytes]) -> bool:
             dst.write_bytes(data)
             if rel in execs and os.name != "nt":
                 dst.chmod(0o755)
-        for rel in new:
+        for rel, data in new.items():
             target = app_dir / rel
+            try:
+                if target.is_file() and target.read_bytes() == data:
+                    continue                      # unchanged: don't touch it (an open BLUMOTEL locks its fonts)
+            except OSError:
+                pass
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(stage / rel, target)
     finally:
