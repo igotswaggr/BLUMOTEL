@@ -1,26 +1,3 @@
-# BLUMOTEL
-
-Windows 10/11 and macOS desktop app (Python + Tkinter) for preparing music clips for **@blumotel**.
-Spotify supplies every caption detail; YouTube is only used to find and download the audio/video. The app never posts to X.
-
-> **Source + installer kit - no prebuilt EXE.** It has not been run on Windows or with a real Tk window by the author;
-> see "What was and was not tested" at the bottom.
-
-## Put BLUMOTEL on GitHub (once) - every PC then updates itself
-1. Create a **public** repository on GitHub, e.g. `BLUMOTEL` (public, so the app can download updates without a password).
-2. The repository is already set to **github.com/igotswaggr/BLUMOTEL** in `update.json`, `BLUMOTEL.bat` and
-   `BLUMOTEL.command`. If you use a different name, change it in those three files.
-3. Upload everything in this folder to the repository's `main` branch (GitHub Desktop or `git push` keep the Mac script
-   executable; the web uploader also works). Your `.env` is listed in `.gitignore` and is never uploaded - keep it that way,
-   it holds your Spotify secret.
-
-From then on, **whenever you push a change to `main`, every installed BLUMOTEL updates itself the next time it opens**:
-it checks GitHub (one tiny request), downloads the new version if there is one, shows "Updating BLUMOTEL...", re-installs
-Python packages if `requirements.txt` changed, and restarts. The status bar then says "BLUMOTEL was updated...". While the app
-is open it also checks every 3 hours and says when a new version is waiting. No internet? It simply opens the installed version.
-Updates never touch `.env`, the `.venv` Python environment, FFmpeg files in `ffmpeg/`, or your settings and exports.
-To turn updates off on one PC, set `"enabled": false` in that PC's `update.json`.
-
 ## Install on Windows (double-click, no Terminal)
 1. Download **`BLUMOTEL.bat`** from your GitHub repo (or the whole repo ZIP) and double-click it. Windows may warn about a
    downloaded file - choose **More info > Run anyway**.
