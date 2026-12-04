@@ -1,0 +1,1 @@
+Put ffmpeg.exe, ffprobe.exe and ffplay.exe in this folder if you do not want to install FFmpeg system-wide.

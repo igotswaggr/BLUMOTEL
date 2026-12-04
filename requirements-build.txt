@@ -1,0 +1,2 @@
+# Only needed to build the EXE (build_windows.bat installs this for you)
+pyinstaller>=6.0,<7
