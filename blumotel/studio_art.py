@@ -463,13 +463,32 @@ def has_glyphs(path: Optional[str], text: str) -> bool:
     if not path:
         return False
     if path not in _CMAPS:
+        _CMAPS[path] = _Coverage(path)
+    return all(_CMAPS[path].has(ch) for ch in text if not ch.isspace())
+
+
+class _Coverage:
+    """Which characters a font really has. A missing character draws the font's 'missing' box (.notdef),
+    so compare each character's drawing with that box. Needs only Pillow."""
+
+    def __init__(self, path: str):
+        self.known: dict = {}
         try:
-            from fontTools.ttLib import TTFont
-            _CMAPS[path] = set(TTFont(path, lazy=True).getBestCmap())
+            self.f = ImageFont.truetype(path, 48)
+            self.notdef = bytes(self.f.getmask("\U000F0000")), self.f.getmask("\U000F0000").size
         except Exception:
-            _CMAPS[path] = None
-    cm = _CMAPS[path]
-    return True if cm is None else all(ord(ch) in cm for ch in text if not ch.isspace())
+            self.f = None
+
+    def has(self, ch: str) -> bool:
+        if self.f is None:
+            return True
+        if ch not in self.known:
+            try:
+                m = self.f.getmask(ch)
+                self.known[ch] = (bytes(m), m.size) != self.notdef
+            except Exception:
+                self.known[ch] = False
+        return self.known[ch]
 
 
 def symbol_font_path() -> Optional[str]:

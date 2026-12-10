@@ -1093,13 +1093,13 @@ class App:
             self.settings_menu.close()
             return
         from .studio_dialogs import SettingsMenu
-        g = self.gear
-        try:
-            x = g.winfo_rootx() + g.winfo_width() - int(360 * self.k)
-            y = g.winfo_rooty() + g.winfo_height() + int(8 * self.k)
-        except tk.TclError:
-            x = y = 100
-        self.settings_menu = SettingsMenu(self, x, y)
+        g, r = self.gear, self.root
+        try:                                     # right-aligned with the gear, just below it, inside the window
+            right = (r.winfo_rootx() + r.winfo_width()) - (g.winfo_rootx() + g.winfo_width())
+            y = g.winfo_rooty() - r.winfo_rooty() + g.winfo_height() + int(8 * self.k)
+        except (tk.TclError, TypeError):
+            right, y = int(24 * self.k), int(72 * self.k)
+        self.settings_menu = SettingsMenu(self, right, y)
 
     def set_option(self, key: str, value):
         self.prefs.update(**{key: value})
@@ -2504,14 +2504,29 @@ class App:
             self.set_status(f"Could not open the folder: {exc}", error=True)
 
     # ================================================================================ splash
-    def _logo_photo(self, dark: bool, height: int):
-        name = "logo_white.png" if dark else "logo_black.png"
-        im = Image.open(resource_path("assets", name)).convert("RGBA")
-        bbox = im.getchannel("A").getbbox()
-        if bbox:
-            im = im.crop(bbox)
-        h = max(1, int(height))
-        return ImageTk.PhotoImage(im.resize((max(1, round(im.width * h / im.height)), h), Image.LANCZOS))
+    def _splash_art(self, t: Theme, height: int):
+        """The record (square, ``height`` px) and the letter-spaced BLUMOTEL wordmark under it, as PIL images."""
+        from PIL import ImageDraw, ImageFont
+        rec = Image.open(resource_path("assets", "logo_record.png")).convert("RGBA")
+        rec = rec.resize((height, height), Image.LANCZOS)
+        f = ImageFont.truetype(fonts.path("display"), max(12, int(height * 0.16)))
+        word = " ".join("BLUMOTEL")
+        l, top, r, bot = f.getbbox(word)
+        pad = int(height * 0.02)
+        wm = Image.new("RGBA", (r - l + 2 * pad, bot - top + 2 * pad), (0, 0, 0, 0))
+        ImageDraw.Draw(wm).text((pad - l, pad - top), word, font=f, fill=t.text)
+        return rec, wm
+
+    def _splash_spin(self):
+        """Turn the splash record slowly (like the record column) until the splash ends."""
+        if getattr(self, "overlay", None) is None or self._splash_rec is None:
+            return
+        self._splash_angle = (self._splash_angle + 4) % 360
+        try:
+            self._photos["splash"].paste(self._splash_rec.rotate(-self._splash_angle, resample=Image.BICUBIC))
+            self.root.after(33, self._splash_spin)
+        except (tk.TclError, AttributeError, ValueError):
+            pass
 
     def _start_splash(self):
         if not self._splash_on:
@@ -2522,15 +2537,26 @@ class App:
         self._home = None
         t = self.theme
         try:
-            h = max(160, min(300, int(self.root.winfo_height() * 0.34)))
+            h = max(140, min(260, int(self.root.winfo_height() * 0.30)))
             self.overlay = tk.Frame(self.root, bg=t.bg)
             self.overlay.place(x=0, y=0, relwidth=1, relheight=1)
             self.overlay.lift()
-            self._photos["splash"] = self._logo_photo(t.dark, h) if (Image and ImageTk) else None
-            lbl = tk.Label(self.overlay, bg=t.bg, bd=0)
-            if self._photos["splash"] is not None:
-                lbl.configure(image=self._photos["splash"])
-            lbl.place(relx=0.5, rely=0.5, anchor="center")
+            self._splash_rec, self._splash_angle = None, 0
+            box = tk.Frame(self.overlay, bg=t.bg)
+            rec_lbl = tk.Label(box, bg=t.bg, bd=0)
+            word_lbl = tk.Label(box, bg=t.bg, bd=0)
+            if Image and ImageTk:
+                rec, wm = self._splash_art(t, h)
+                self._splash_rec = rec
+                self._photos["splash"] = ImageTk.PhotoImage(rec)
+                self._photos["splash_word"] = ImageTk.PhotoImage(wm)
+                rec_lbl.configure(image=self._photos["splash"])
+                word_lbl.configure(image=self._photos["splash_word"])
+            rec_lbl.pack()
+            word_lbl.pack(pady=(int(h * 0.14), 0))
+            box.place(relx=0.5, rely=0.5, anchor="center")
+            if self._splash_rec is not None:
+                self.root.after(33, self._splash_spin)
         except Exception:
             self._finish_splash()
             return

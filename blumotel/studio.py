@@ -37,10 +37,12 @@ def F(role: str, size: int) -> tuple:
     if role == "soft":
         return (fonts.SOFT, size)
     if role == "mono":
-        return (fonts.MONO, size)
+        # The typewriter face is hairline-thin on screen at small sizes: small labels use its bold weight,
+        # one size up, so they stay readable.
+        return (fonts.MONO, size + 1, "bold") if size <= 9 else (fonts.MONO, size)
     if role == "mono_b":
-        return (fonts.MONO, size, "bold")
-    return (fonts.BODY, size)
+        return (fonts.MONO, max(size, 8), "bold")
+    return (fonts.BODY, max(size, 9))                     # nothing smaller than 9 pt for body text
 
 
 def spaced(text: str) -> str:
@@ -53,7 +55,8 @@ def hair(t: Theme) -> str:
 
 
 def dim(t: Theme) -> str:
-    return ensure_contrast(mix(t.text, t.bg, 0.62), t.bg, 2.6)
+    """Quiet text (labels, years, view counts): softer than the main text but still easy to read."""
+    return ensure_contrast(mix(t.text, t.bg, 0.5), t.bg, 3.8)
 
 
 def ease(x: float) -> float:

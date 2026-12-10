@@ -21,20 +21,18 @@ def _section(parent, app, text, row, top=16):
 
 
 class SettingsMenu:
-    """The gear menu. Closes when you click anywhere outside it or press Escape."""
+    """The gear menu: a panel inside the app window, pinned under the gear at the top right (so it moves with
+    the window and never sticks out of it). Closes when you click anywhere outside it or press Escape.
 
-    def __init__(self, app, x: int, y: int):
+    ``right`` = gap from the window's right edge, ``y`` = top of the panel, both in window pixels."""
+
+    def __init__(self, app, right: int, y: int):
         self.app = app
         t, k = app.theme, app.k
         self.closed = False
-        top = self.top = tk.Toplevel(app.root)
-        top.overrideredirect(True)
-        top.configure(bg=hair(t))
-        top.geometry(f"+{max(0, x)}+{max(0, y)}")
-        try:
-            top.attributes("-topmost", True)
-        except tk.TclError:
-            pass
+        top = self.top = tk.Frame(app.root, bg=hair(t), bd=0, highlightthickness=0)
+        top.place(relx=1.0, x=-max(0, right), y=max(0, y), anchor="ne")
+        top.tkraise()                       # (a Frame: tkraise is the real "raise", unlike on a Canvas)
         body = Box(top, t, "surface")
         body.pack(fill="both", expand=True, padx=1, pady=1)
         inner = Box(body, t, "surface")
@@ -104,9 +102,8 @@ class SettingsMenu:
         self.update_btn.grid(row=0, column=1, padx=(int(6 * k), 0))
         Text(inner, t, app.version_label(), color="dim", font=("mono", 7), bg="surface").grid(
             row=r, column=0, sticky="w", pady=(int(8 * k), 0))
-        top.bind("<Escape>", lambda e: self.close())
         try:
-            top.focus_force()
+            app.root.bind_all("<Escape>", lambda e: self.close(), add="+")
             app.root.bind_all("<Button-1>", self._click_anywhere, add="+")
         except (tk.TclError, AttributeError):
             pass
@@ -129,11 +126,10 @@ class SettingsMenu:
 
     def _click_anywhere(self, e):
         w = getattr(e, "widget", None)
-        try:
-            if w is self.app.gear or (hasattr(w, "winfo_toplevel") and w.winfo_toplevel() is self.top):
+        while w is not None:                                    # a click inside the panel (or on the gear) stays
+            if w is self.top or w is self.app.gear:
                 return
-        except (tk.TclError, KeyError, AttributeError):
-            pass
+            w = getattr(w, "master", None)
         self.close()
 
     def close(self):
@@ -142,6 +138,7 @@ class SettingsMenu:
         self.closed = True
         try:
             self.app.root.unbind_all("<Button-1>")
+            self.app.root.unbind_all("<Escape>")
         except (tk.TclError, AttributeError):
             pass
         try:
