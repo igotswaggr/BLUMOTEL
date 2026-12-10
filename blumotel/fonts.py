@@ -1,32 +1,44 @@
-"""Bundled fonts: Exo Black for headings, Noto Sans Wancho for body text.
+"""Bundled fonts (all SIL Open Font License, see assets/fonts/OFL.txt).
 
-On Windows the TTF files are registered privately for this process (no install, no admin rights),
-so Tk can use them by family name. If registration or lookup fails we fall back to Segoe UI.
-Noto Sans Wancho only has a Regular face, so the UI never asks for bold body text (it would be synthesised).
+* Anton            - tall poster headlines (song title, caption, wordmark)
+* Crimson Text     - italic serif for the human touches ("by Kitty Ray", channel names)
+* DM Sans          - every control and label (Regular + SemiBold)
+* Anonymous Pro    - timecodes and small uppercase labels
+
+On Windows and macOS the files are registered for this process only (no install, no admin rights), so Tk can use
+them by family name. Anything that cannot be found falls back to the system font.
 """
 from __future__ import annotations
 
 import sys
-from typing import List
+from typing import Dict, List
 
 from .config import resource_path
 
-HEAD_FILE = "Exo-Black.ttf"
-BODY_FILE = "NotoSansWancho-Regular.ttf"
+FILES = ("Anton-Regular.ttf", "CrimsonText-Italic.ttf", "DMSans-Regular.ttf", "DMSans-SemiBold.ttf",
+         "AnonymousPro-Regular.ttf", "AnonymousPro-Bold.ttf")
 FALLBACK = {"win32": "Segoe UI", "darwin": "Helvetica Neue"}.get(sys.platform, "DejaVu Sans")
-HEAD = FALLBACK      # family used for headings (set by resolve_families)
-BODY = FALLBACK      # family used for body text
-SOFT = None          # a real (not synthesised) semibold face for buttons, if the bundled Exo weights are visible
+MONO_FALLBACK = {"win32": "Consolas", "darwin": "Menlo"}.get(sys.platform, "DejaVu Sans Mono")
+SERIF_FALLBACK = {"win32": "Georgia", "darwin": "Georgia"}.get(sys.platform, "DejaVu Serif")
 
+DISPLAY = FALLBACK      # Anton
+SERIF = SERIF_FALLBACK  # Crimson Text (italic)
+BODY = FALLBACK         # DM Sans
+SOFT = FALLBACK         # DM Sans SemiBold
+MONO = MONO_FALLBACK    # Anonymous Pro
+HEAD = DISPLAY          # older names
 _FR_PRIVATE = 0x10
 
 
 def font_paths() -> List[str]:
-    """Every bundled TTF (Exo weights + Noto Sans Wancho), heading + body files first."""
     d = resource_path("assets", "fonts")
-    first = [d / HEAD_FILE, d / BODY_FILE]
-    rest = sorted(p for p in d.glob("*.ttf") if p not in first) if d.is_dir() else []
-    return [str(p) for p in first + rest]
+    return [str(d / f) for f in FILES if (d / f).is_file()]
+
+
+def path(name: str) -> str:
+    """Path of a bundled TTF for drawing with Pillow: 'display', 'serif', 'body', 'soft', 'mono', 'mono_bold'."""
+    idx = {"display": 0, "serif": 1, "body": 2, "soft": 3, "mono": 4, "mono_bold": 5}[name]
+    return str(resource_path("assets", "fonts", FILES[idx]))
 
 
 def _register_mac(paths) -> int:
@@ -67,27 +79,25 @@ def register_fonts() -> int:
     return added
 
 
-def resolve_families(root=None) -> tuple:
+def resolve_families(root=None) -> Dict[str, str]:
     """Pick the family names Tk can actually see; keep the fallback for any that are missing."""
-    global HEAD, BODY, SOFT
+    global DISPLAY, SERIF, BODY, SOFT, MONO, HEAD
     try:
         from tkinter import font as tkfont
         have = {f.lower(): f for f in tkfont.families(root)}
     except Exception:
         have = {}
-    HEAD = have.get("exo black") or have.get("exo") or FALLBACK
-    BODY = have.get("noto sans wancho") or FALLBACK
-    SOFT = have.get("exo semibold") or have.get("exo bold") or have.get("exo medium")   # each weight is its own family on Windows
-    return HEAD, BODY
+    DISPLAY = have.get("anton") or FALLBACK
+    SERIF = have.get("crimson text") or SERIF_FALLBACK
+    BODY = have.get("dm sans") or FALLBACK
+    SOFT = have.get("dm sans semibold") or BODY
+    MONO = have.get("anonymous pro") or MONO_FALLBACK
+    HEAD = DISPLAY
+    return {"display": DISPLAY, "serif": SERIF, "body": BODY, "soft": SOFT, "mono": MONO}
 
 
 def button_font(text: str = "") -> tuple:
-    """(family, size) for the bubbly pill buttons: Exo SemiBold when available (rounder and friendlier
-    than the body face), otherwise the body font. Never a synthesised bold.
-
-    Symbol labels (arrows like \u25C0 \u25B6) use the system font, because neither bundled face has those glyphs."""
-    if any(ord(ch) > 0x2000 for ch in text):
+    """(family, size) for pill buttons. Symbol-only labels use the system font (icons are drawn anyway)."""
+    if text and all(ord(ch) > 0x2000 or ch.isspace() for ch in text):
         return FALLBACK, 11
-    if SOFT:
-        return SOFT, 11
-    return BODY, 12
+    return SOFT, 11

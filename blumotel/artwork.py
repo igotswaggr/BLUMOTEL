@@ -95,3 +95,36 @@ def prepare_custom_cover(src, dest: Path) -> Path:
     if not dest.exists() or dest.stat().st_size == 0:
         raise MediaError("Saving the cover image failed.")
     return dest
+
+
+def youtube_thumb_url(video_id: str, fallback: str = "") -> str:
+    """A 16:9 thumbnail (mqdefault has no black bars, unlike hqdefault) for a YouTube id."""
+    if video_id and len(video_id) == 11 and all(c.isalnum() or c in "-_" for c in video_id):
+        return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+    return fallback
+
+
+def fetch_thumb(url: str, size, radius: int = 6, http=None, timeout: float = 10.0):
+    """Download a video thumbnail and return it as an RGBA image of ``size`` (cover-cropped, rounded corners).
+    Returns None if it cannot be downloaded or read (thumbnails are optional)."""
+    if not url:
+        return None
+    try:
+        from PIL import Image, ImageDraw
+        if http is None:
+            import requests as http  # type: ignore
+        r = http.get(url, timeout=timeout)
+        r.raise_for_status()
+        im = Image.open(BytesIO(r.content)).convert("RGB")
+    except Exception:
+        return None
+    w, h = int(size[0]), int(size[1])
+    s = max(w / im.width, h / im.height)
+    im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.LANCZOS)
+    cx, cy = (im.width - w) // 2, (im.height - h) // 2
+    im = im.crop((cx, cy, cx + w, cy + h)).convert("RGBA")
+    X = 4
+    mask = Image.new("L", (w * X, h * X), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * X - 1, h * X - 1), radius=radius * X, fill=255)
+    im.putalpha(mask.resize((w, h), Image.LANCZOS))
+    return im

@@ -1,7 +1,7 @@
-"""Ten pastel palettes x light/dark, with contrast guaranteed by construction.
+"""Colours: the Theme dataclass, contrast helpers and Light/Dark detection.
 
-Every colour pair that carries text is run through ``ensure_contrast`` so the
-tests can assert WCAG ratios (4.5:1 for text, 3:1 for outlines / disabled text).
+The Studio interface takes its colours from the album cover (see studio_art.studio_theme); every colour pair
+that carries text goes through ``ensure_contrast`` so text stays readable whatever the cover looks like.
 """
 from __future__ import annotations
 
@@ -11,32 +11,6 @@ from typing import Callable, Dict, Optional, Tuple
 
 MODE_LIGHT, MODE_DARK, MODE_SYSTEM = "Light", "Dark", "Match computer settings"
 MODES = (MODE_LIGHT, MODE_DARK, MODE_SYSTEM)
-DEFAULT_PALETTE = "Xenora Night"
-
-# Pastel accent colours; backgrounds/surfaces are derived from them.
-PALETTE_ACCENTS: Dict[str, str] = {
-    "Xenora Night": "#8088C8",
-    "Rosewater": "#EDC2C8",
-    "Lavender Mist": "#CFC3EE",
-    "Sage Garden": "#BFD8C3",
-    "Powder Blue": "#BBD6EE",
-    "Peach Cloud": "#F6CDB5",
-    "Buttercream": "#F3E3A8",
-    "Mint Macaron": "#B8E6D6",
-    "Lilac Bloom": "#E2C1E8",
-    "Sea Glass": "#B5DDD8",
-    "Apricot Milk": "#F2D0AE",
-}
-PALETTE_NAMES = tuple(PALETTE_ACCENTS)
-# Palettes with hand-picked neutrals (the redesign's default): (light overrides, dark overrides)
-PALETTE_OVERRIDES = {
-    "Xenora Night": (dict(bg="#EEF0F6", surface="#FFFFFF", text="#0B0B12", muted="#6B6F82"),
-                     dict(bg="#07070C", surface="#12121C", text="#F3F4FA", muted="#A3A6BC")),
-}
-RAINBOW = "Rainbow"                      # special animated palette (neutral backgrounds, moving rainbow text/buttons)
-SPECIAL_PALETTES = (RAINBOW,)
-ALL_PALETTE_NAMES = PALETTE_NAMES + SPECIAL_PALETTES
-SPECIAL_PALETTES = ("Rainbow",)      # animated; listed after the ten pastel palettes
 
 INK = "#1B1820"       # text on light surfaces / on pastel fills
 PAPER = "#F6F3F7"     # text on dark surfaces
@@ -108,8 +82,7 @@ class Theme:
     error: str
     ok: str
     focus: str = "#000000"      # background tint of a focused text field (there are no outlines)
-    rainbow: bool = False      # True for the animated Rainbow palette
-    rainbow: bool = False      # animated rainbow text/buttons (see rainbow.py)
+    rainbow: bool = False      # (unused; kept so older code reading .rainbow still works)
 
     def text_pairs(self):
         """(label, fg, bg, minimum ratio) for every text-bearing combination."""
@@ -174,73 +147,6 @@ def derive_theme(name: str, dark: bool, accent: str, *, bg=None, surface=None, t
         select_bg=accent, select_fg=accent_fg, disabled_fg=disabled_fg,
         disabled_bg=disabled_bg, error=error, ok=ok,
     )
-
-
-def build_theme(palette: str, dark: bool, custom=None) -> Theme:
-    """``custom`` is an optional mapping name -> CustomPalette (see custom_palettes.py)."""
-    if custom and palette in custom:
-        return custom[palette].theme(dark)
-    if palette == RAINBOW:
-        return rainbow_theme(dark)
-    if palette == "Rainbow":
-        return rainbow_theme(dark)
-    if palette not in PALETTE_ACCENTS:
-        palette = DEFAULT_PALETTE
-    over = PALETTE_OVERRIDES.get(palette)
-    if over:
-        accent = PALETTE_ACCENTS[palette] if not dark else "#A9CFF5"
-        return derive_theme(palette, dark, accent, **over[1 if dark else 0])
-    return derive_theme(palette, dark, PALETTE_ACCENTS[palette])
-
-
-def rainbow_theme(dark: bool) -> Theme:
-    """Plain default light/dark backgrounds; the colour comes from animated text and buttons."""
-    import dataclasses
-    neutral = dict(bg="#121214", surface="#1D1D21") if dark else dict(bg="#EDEDF1", surface="#F7F7FA")
-    base = derive_theme("Rainbow", dark, "#B9A6F2", **neutral)
-    return dataclasses.replace(base, rainbow=True)
-
-
-def theme_lerp(a: Theme, b: Theme, t: float) -> Theme:
-    """Blend two themes (hex colours mixed, flags taken from ``b`` once past halfway) for smooth transitions."""
-    import dataclasses
-    t = max(0.0, min(1.0, t))
-    vals = {}
-    for f in dataclasses.fields(Theme):
-        x, y = getattr(a, f.name), getattr(b, f.name)
-        if isinstance(y, str) and y.startswith("#") and isinstance(x, str) and x.startswith("#"):
-            vals[f.name] = mix(x, y, t)
-        else:
-            vals[f.name] = y if t >= 0.5 else x
-    return Theme(**vals)
-
-
-# ---------------------------------------------------------------- rainbow palette
-def hsl_hex(h: float, s: float, l: float) -> str:
-    import colorsys
-    r, g, b = colorsys.hls_to_rgb(h % 1.0, l, s)
-    return rgb_to_hex((r * 255, g * 255, b * 255))
-
-
-def rainbow_theme(dark: bool) -> Theme:
-    """Neutral default light/dark backgrounds; the colour comes from the animated text and buttons."""
-    if dark:
-        t = derive_theme(RAINBOW, True, "#C9B8F5", bg="#131316", surface="#1C1C20", outline="#9A93B8")
-    else:
-        t = derive_theme(RAINBOW, False, "#C9B8F5", bg="#F2F2F5", surface="#FAFAFC", outline="#6E6A80")
-    from dataclasses import replace
-    return replace(t, rainbow=True)
-
-
-def rainbow_text_color(phase: float, dark: bool, bg: str) -> str:
-    """Saturated rainbow colour for text at ``phase`` (0..1 wraps), guaranteed 4.5:1 against ``bg``."""
-    c = hsl_hex(phase, 0.85, 0.72 if dark else 0.30)
-    return ensure_contrast(c, bg, 4.5)
-
-
-def rainbow_fill(phase: float) -> str:
-    """Pastel rainbow button fill; dark ink text always reads on it (>= 4.5:1)."""
-    return hsl_hex(phase, 0.85, 0.78)
 
 
 def blend_themes(a: Theme, b: Theme, t: float) -> Theme:

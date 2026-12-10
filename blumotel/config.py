@@ -12,9 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import Dict, Optional
 
-from .custom_palettes import sanitize_custom
 from .metadata import DEFAULT_SUFFIX, MAX_SUFFIX_LEN
-from .themes import ALL_PALETTE_NAMES, DEFAULT_PALETTE, MODE_SYSTEM, MODES, SPECIAL_PALETTES
+from .themes import MODE_SYSTEM, MODES
 
 ENV_KEYS = ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "YOUTUBE_API_KEY")
 EXPORT_MODES = ("Cover + audio", "Trim source video")
@@ -141,20 +140,23 @@ def ensure_env_template(directory: Optional[Path] = None) -> Path:
 
 # ------------------------------------------------------------------ preferences
 DEFAULT_PREFS = {
-    "palette": DEFAULT_PALETTE,
     "mode": MODE_SYSTEM,
     "suffix": DEFAULT_SUFFIX,
     "output_dir": "",
     "export_mode": DEFAULT_EXPORT_MODE,
     "fine_step_ms": 100,
-    "custom_palettes": [],
     "animations": True,
     "export_sound": True,
     "auto_search": True,
     "auto_copy": True,
     "recent_exports": [],
     "clipped_ids": [],
+    "av_offset_ms": 0,
+    "captions_imported": False,
+    "crop_aspect": "9:16",
 }
+CROP_ASPECTS = ("orig", "9:16", "4:5", "1:1", "16:9", "free")
+MAX_AV_OFFSET = 500
 MAX_RECENT = 5
 MAX_CLIPPED = 5000
 
@@ -162,13 +164,8 @@ MAX_CLIPPED = 5000
 def sanitize_prefs(raw) -> dict:
     """Validate loaded preferences; anything invalid falls back to its default."""
     prefs = dict(DEFAULT_PREFS)
-    prefs["custom_palettes"] = []
     if not isinstance(raw, dict):
         return prefs
-    customs = sanitize_custom(raw.get("custom_palettes"))
-    prefs["custom_palettes"] = [c.to_json() for c in customs]
-    if raw.get("palette") in ALL_PALETTE_NAMES or raw.get("palette") in SPECIAL_PALETTES or raw.get("palette") in {c.name for c in customs}:
-        prefs["palette"] = raw["palette"]
     if raw.get("mode") in MODES:
         prefs["mode"] = raw["mode"]
     if isinstance(raw.get("suffix"), str):
@@ -190,6 +187,13 @@ def sanitize_prefs(raw) -> dict:
     if isinstance(rec, list):
         prefs["recent_exports"] = [r for r in rec if isinstance(r, dict) and isinstance(r.get("name"), str)
                                    and isinstance(r.get("time"), (int, float))][:MAX_RECENT]
+    off = raw.get("av_offset_ms")
+    if isinstance(off, (int, float)) and not isinstance(off, bool):
+        prefs["av_offset_ms"] = int(max(-MAX_AV_OFFSET, min(MAX_AV_OFFSET, off)))
+    if isinstance(raw.get("captions_imported"), bool):
+        prefs["captions_imported"] = raw["captions_imported"]
+    if raw.get("crop_aspect") in CROP_ASPECTS:
+        prefs["crop_aspect"] = raw["crop_aspect"]
     ids = raw.get("clipped_ids")
     if isinstance(ids, list):
         prefs["clipped_ids"] = [i for i in ids if isinstance(i, str) and i][-MAX_CLIPPED:]
@@ -224,10 +228,6 @@ class Preferences:
 
     def get(self, key: str):
         return self.data.get(key, DEFAULT_PREFS.get(key))
-
-    def custom_palettes(self):
-        """name -> CustomPalette for every saved user palette."""
-        return {c.name: c for c in sanitize_custom(self.data.get("custom_palettes"))}
 
     def update(self, **kw) -> None:
         self.data = sanitize_prefs({**self.data, **kw})

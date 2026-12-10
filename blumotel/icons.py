@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw
 from .themes import hex_to_rgb
 
 SS = 4                                   # supersampling factor
-NAMES = ("play", "cut", "spark", "list", "edit", "gear", "sun", "moon", "check", "chev_l", "chev_r", "star",
+NAMES = ("play", "pause", "download", "cut", "crop", "spark", "list", "edit", "gear", "sun", "moon", "check", "chev_l", "chev_r", "star",
          "heart", "note", "none", "plus", "caret", "blank")
 TEXT_ICONS = {"◀": "chev_l", "▶": "chev_r", "★": "star", "♥": "heart", "♪": "note",
               "∅": "none", "+": "plus"}
@@ -45,12 +45,25 @@ def _glyph(d: ImageDraw.ImageDraw, mask: ImageDraw.ImageDraw, name: str, S: floa
         d.polygon([(c - a * 0.62, c - a), (c - a * 0.62, c + a), (c + a * 0.95, c)], fill=col)
         d.line([(c - a * 0.62, c - a), (c - a * 0.62, c + a), (c + a * 0.95, c), (c - a * 0.62, c - a)],
                fill=col, width=int(S * 0.07), joint="curve")
+    elif name == "pause":
+        bw, bh = S * 0.09, S * 0.26
+        for dx in (-0.11, 0.11):
+            x = c + S * dx
+            d.rounded_rectangle((x - bw, c - bh, x + bw, c + bh), radius=bw * 0.6, fill=col)
+    elif name == "download":
+        _line(d, [(c, c - S * 0.26), (c, c + S * 0.08)], w * 1.1, col)
+        _line(d, [(c - S * 0.15, c - S * 0.06), (c, c + S * 0.09), (c + S * 0.15, c - S * 0.06)], w * 1.1, col)
+        _line(d, [(c - S * 0.24, c + S * 0.26), (c + S * 0.24, c + S * 0.26)], w * 1.1, col)
     elif name == "cut":
         r = S * 0.11
         for sx in (-1, 1):
             ox, oy = c + sx * S * 0.17, c + S * 0.22
             d.ellipse((ox - r, oy - r, ox + r, oy + r), outline=col, width=int(w * 0.9))
             _line(d, [(ox - sx * r * 0.55, oy - r * 0.8), (c - sx * S * 0.20, c - S * 0.30)], w, col)
+    elif name == "crop":
+        a, b = S * 0.22, S * 0.32
+        _line(d, [(c - a, c - b), (c - a, c + a), (c + b, c + a)], w * 1.05, col)
+        _line(d, [(c - b, c - a), (c + a, c - a), (c + a, c + b)], w * 1.05, col)
     elif name == "spark":
         pts = []
         for i in range(64):

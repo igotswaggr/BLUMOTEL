@@ -153,7 +153,8 @@ def probe_media(path: str, ffprobe: Optional[str] = None) -> MediaInfo:
 
 # ---------------------------------------------------------------- command builders
 def build_export_command(ffmpeg: str, *, mode: str, source: str, cover: Optional[str],
-                         start: float, duration: float, output: str) -> List[str]:
+                         start: float, duration: float, output: str, crop: str = "") -> List[str]:
+    """``crop`` is an FFmpeg crop filter ('crop=w:h:x:y') applied in video mode; '' keeps the whole frame."""
     common_out = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
                   "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
     if mode == MODE_COVER:
@@ -166,8 +167,9 @@ def build_export_command(ffmpeg: str, *, mode: str, source: str, cover: Optional
                 "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-r", "30", "-tune", "stillimage",
                 *common_out, "-shortest", "-t", f"{duration:.3f}",
                 "-progress", "pipe:1", "-nostats", output]
+    vf = ["-vf", f"{crop},setsar=1"] if crop else []
     return [ffmpeg, "-hide_banner", "-y", "-ss", f"{start:.3f}", "-i", source, "-t", f"{duration:.3f}",
-            "-map", "0:v:0", "-map", "0:a:0?", *common_out, "-progress", "pipe:1", "-nostats", output]
+            "-map", "0:v:0", "-map", "0:a:0?", *vf, *common_out, "-progress", "pipe:1", "-nostats", output]
 
 
 def build_preview_command(ffplay: str, source: str, start: float, duration: float) -> List[str]:
@@ -194,7 +196,7 @@ def plan_export(requested_mode: str, info: MediaInfo) -> ExportPlan:
 def run_export(*, mode: str, info: MediaInfo, cover: Optional[str], start: float, end: float,
                output: Path, ffmpeg: Optional[str] = None,
                progress: Optional[Callable[[float], None]] = None,
-               cancel: Optional[threading.Event] = None) -> Path:
+               cancel: Optional[threading.Event] = None, crop: str = "") -> Path:
     """Encode to a temp file, verify it, then move it into place. Raises MediaError on any problem."""
     ffmpeg = ffmpeg or find_tool("ffmpeg")
     if not ffmpeg:
@@ -213,7 +215,7 @@ def run_export(*, mode: str, info: MediaInfo, cover: Optional[str], start: float
     if tmp.exists():
         tmp.unlink()
     cmd = build_export_command(ffmpeg, mode=mode, source=info.path, cover=cover,
-                               start=start, duration=duration, output=str(tmp))
+                               start=start, duration=duration, output=str(tmp), crop=crop)
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 encoding="utf-8", errors="replace", creationflags=_flags())

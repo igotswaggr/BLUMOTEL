@@ -27,6 +27,11 @@ class VideoResult:
     channel: str
     duration: Optional[float]      # seconds
     thumbnail: str = ""
+    views: Optional[int] = None
+
+    @property
+    def views_text(self) -> str:
+        return format_views(self.views)
 
     @property
     def url(self) -> str:
@@ -35,6 +40,19 @@ class VideoResult:
     @property
     def duration_text(self) -> str:
         return format_duration(self.duration)
+
+
+def format_views(n) -> str:
+    """1234567 -> '1.2M views'; unknown -> ''."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ""
+    for div, unit in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
+        if n >= div:
+            v = n / div
+            return f"{v:.1f}".rstrip("0").rstrip(".") + f"{unit} views"
+    return f"{n} view" + ("" if n == 1 else "s")
 
 
 def format_duration(seconds) -> str:
@@ -123,7 +141,7 @@ def search_ytdlp(query: str, limit: int = SEARCH_LIMIT, ydl_cls=None) -> List[Vi
         results.append(VideoResult(
             id=vid, title=item.get("title") or "(untitled)",
             channel=item.get("channel") or item.get("uploader") or "",
-            duration=item.get("duration"), thumbnail=thumb))
+            duration=item.get("duration"), thumbnail=thumb, views=item.get("view_count")))
     return results[:limit]
 
 

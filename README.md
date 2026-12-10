@@ -29,8 +29,8 @@ It installs everything (using Homebrew; it asks first) and creates **BLUMOTEL.ap
 BLUMOTEL needs a free Spotify developer key, kept in a file called **`.env`**.
 
 1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) and copy its **Client ID** and **Client Secret**.
-2. Click **Spotify setup** on the banner at the top of BLUMOTEL (or in the ⚙ menu). It shows which keys are found, creates a blank `.env` for you, and has a button to open the BLUMOTEL folder.
-3. Fill it in like `.env.example`, save it, and click **Fetch track**. No restart needed.
+2. Click **Spotify setup** in the ⚙ menu. It shows which keys are found, creates a blank `.env` for you, and has a button to open the BLUMOTEL folder.
+3. Fill it in like `.env.example`, save it, and click **Fetch**. No restart needed.
 
 **Playlists (optional):** in your Spotify app's settings, add `http://127.0.0.1:8888/callback` as a Redirect URI. BLUMOTEL asks you to sign in once. Spotify only shares songs from playlists you own or collaborate on.
 
@@ -40,12 +40,12 @@ BLUMOTEL needs a free Spotify developer key, kept in a file called **`.env`**.
 
 ## How to use
 
-1. **Track:** paste a Spotify song or playlist link in the banner and click **Fetch track**. The banner takes on the album cover's colours, and BLUMOTEL searches YouTube for the song automatically.
-2. **Source:** pick the right YouTube result and click **Download source** (or double-click it), or use **Local file…**.
-3. **Clip:** drag the two handles on the waveform. The big video preview jumps to that spot so you can see where you are; the ‹ › buttons fine-tune by the chosen step. Click the video or **Preview clip** to watch and hear it.
-4. **Export:** click **Export MP4**. A chime plays, a pop-up confirms it, and the caption is copied to your clipboard automatically. **Open** takes you to the video, and **Recent exports** lists your last few clips.
+1. **Track:** paste a Spotify song or playlist link at the top and click **Fetch**. The whole app takes on the album cover's colours, and BLUMOTEL searches YouTube for the song automatically.
+2. **Source:** pick the right YouTube result (each one shows its thumbnail) and click **Download source** (or double-click it), or click the empty video screen to use a file of your own.
+3. **Cut:** drag the two handles on the filmstrip. The video jumps to that spot so you can see where you are; the round ‹ › buttons fine-tune by the chosen step. Click the video, **Preview cut** or press Space to watch and hear it. Picture and sound play in sync.
+4. **Export:** click **Export MP4**. A chime plays, the caption is copied to your clipboard, and **Show in folder** takes you to the video.
 
-The steps along the top (Track › Source › Clip & export › Caption) tick themselves off as you go. **Edit details** on the banner lets you change the title, artist, album or year.
+The numbered steps along the top tick themselves off as you go. **Edit details** lets you change the title, artist, album or year.
 
 The caption looks like this:
 
@@ -59,10 +59,13 @@ Featured artists are moved out of the title, and labels like "Remastered" or "De
 
 ## Features
 
+- **Caption library:** every exported caption is saved in the **Library** tab, newest first. Search it, click one to copy it, or right-click to show its video or delete it. Captions from an old `captions.txt` are brought in automatically the first time, and **Import captions.txt…** adds others.
+- **Colours from the cover:** each song's album cover sets the app's colours. The sun / moon button switches Night and Day; the ⚙ menu also has **Match computer**.
+- **Sound sync:** if the preview's sound ever seems early or late on your computer, nudge it in ⚙ → Sound sync. Exported videos are not affected.
+- **Crop:** on the Cut page, click **Crop** and pick a shape (9:16, 4:5, 1:1, 16:9, Free or Full). Drag the box to move it and drag a corner to resize it, then click **Done**. The preview shows the cropped picture, and the export uses it. Your last shape is remembered; each new video starts uncropped.
 - **Custom cover:** use your own picture instead of the Spotify album cover.
-- **Playlists:** search the list, and filter it by **Clipped** / **Not clipped** to see which songs you've already made.
-- **Palettes:** Xenora Night (default), pastel themes, Rainbow, or make your own, from the palette pill at the top. The ☀ / ☾ switch toggles Light and Dark; the ⚙ menu also has "match computer", the chime, auto-search and auto-copy switches.
-- **Fits any window:** the layout rearranges itself for small or large windows.
+- **Playlists:** filter the list by **Clipped** / **Not clipped** to see which songs you've already made.
+- **Fits any window:** on smaller windows the caption column slides in from the side.
 - **Any language:** song titles with accents or other alphabets work fine.
 - **Updates itself:** see below.
 
@@ -72,7 +75,7 @@ Featured artists are moved out of the title, and labels like "Remastered" or "De
 
 BLUMOTEL checks this GitHub page every time it opens. When there's a new version, it shows **"Updating BLUMOTEL…"**, installs it and restarts, so you always have the latest version. No internet? It just opens normally.
 
-Your `.env`, settings and exported videos are never touched by updates.
+Your `.env`, settings, caption library and exported videos are never touched by updates.
 
 **For the owner:** anything pushed to the `main` branch reaches every installed copy the next time it opens.
 
@@ -83,5 +86,5 @@ Your `.env`, settings and exported videos are never touched by updates.
 - **"FFmpeg was not found":** run `BLUMOTEL.bat` (Windows) or the Mac install command again.
 - **Spotify errors:** click **Spotify setup** to see which keys are missing.
 - **BLUMOTEL won't start:** the error is saved in `%APPDATA%\BLUMOTEL\error.log` (Windows) or `~/Library/Application Support/BLUMOTEL/error.log` (Mac).
-- **Turn off the export chime:** set `"export_sound": false` in `preferences.json` (same folder as the error log).
+- **Turn off the export chime:** use the switch in the ⚙ menu.
 - **Where are my videos?** In `Videos\BLUMOTEL` (Windows) or `Movies/BLUMOTEL` (Mac), unless you chose another folder.
