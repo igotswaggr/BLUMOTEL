@@ -150,9 +150,9 @@ class Link(Text):
 
     def __init__(self, master, theme: Theme, text: str, command: Callable, *, font=("body", 10), color="muted",
                  bg="bg", **kw):
+        self._hover = False                      # set first: Text.__init__ already paints (apply_theme)
         super().__init__(master, theme, text, color=color, font=font, bg=bg, cursor="hand2", **kw)
         self.command = command
-        self._hover = False
         self.bind("<Enter>", lambda e: self._set(True))
         self.bind("<Leave>", lambda e: self._set(False))
         self.bind("<Button-1>", lambda e: self.command() if self.command else None)
