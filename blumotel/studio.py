@@ -9,13 +9,14 @@ Buttons animate: a soft colour ease on hover, and a slight press-in (they shrink
 from __future__ import annotations
 
 import math
+import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import fonts
-from .themes import Theme, contrast_ratio, ensure_contrast, mix
+from .themes import Theme, best_text_on, contrast_ratio, ensure_contrast, mix
 
 try:
     from PIL import Image, ImageTk
@@ -442,6 +443,8 @@ class Field(tk.Frame):
         self.entry.grid(row=0, column=0, sticky="ew", pady=(0, int(5 * k)))
         self.ph = tk.Label(self, text=placeholder, bd=0, padx=0, anchor="w", cursor="xterm")
         self.ph.bind("<Button-1>", lambda e: self.entry.focus_set())
+        for seq in ("<Button-3>",) + (("<Button-2>", "<Control-Button-1>") if sys.platform == "darwin" else ()):
+            self.ph.bind(seq, self._ph_menu)               # right-click on the hint text = right-click in the box
         self.line = tk.Frame(self, height=1, bd=0, highlightthickness=0)
         self.line.grid(row=1, column=0, columnspan=3, sticky="ew")
         self.columnconfigure(0, weight=1)
@@ -458,6 +461,11 @@ class Field(tk.Frame):
     def _set_focus(self, on):
         self._focus = on
         self.apply_theme(self._theme)
+
+    def _ph_menu(self, e):
+        if EditMenu.current is not None:
+            return EditMenu.current.popup(_Ev(self.entry, e.x_root, e.y_root))
+        return None
 
     def _sync_ph(self):
         show = not self.var.get() and not self._focus and bool(self.placeholder)
@@ -1525,3 +1533,109 @@ class ThinProgress(tk.Canvas):
         smooth_pill(self, 0, 0, w, h, hair(t))
         if self.value > 0:
             smooth_pill(self, 0, 0, max(h, int(w * self.value)), h, t.accent)
+
+
+# ===================================================================================== edit menu
+class EditMenu:
+    """Right-click menu for every text box (Cut / Copy / Paste / Select all), in the app's colours.
+    ``install(root, theme_of)`` binds it once for all Entry widgets, including ones made later."""
+
+    current: Optional["EditMenu"] = None                  # the installed menu (the hint labels use it too)
+
+    def __init__(self, root, theme_of: Callable[[], Theme]):
+        self.root, self.theme_of = root, theme_of
+
+    @classmethod
+    def install(cls, root, theme_of: Callable[[], Theme]) -> "EditMenu":
+        m = cls(root, theme_of)
+        seqs = ["<Button-3>"]
+        if sys.platform == "darwin":                       # Mac: right button is 2, or Control-click
+            seqs += ["<Button-2>", "<Control-Button-1>"]
+        for seq in seqs:
+            root.bind_class("Entry", seq, m.popup, add="+")
+        cls.current = m
+        return m
+
+    @staticmethod
+    def state(entry, clipboard: str) -> dict:
+        """Which items make sense right now."""
+        try:
+            has_sel = bool(entry.selection_present())
+        except (tk.TclError, AttributeError):
+            has_sel = False
+        try:
+            editable = str(entry.cget("state")) not in ("disabled", "readonly")
+        except tk.TclError:
+            editable = True
+        try:
+            has_text = bool(entry.get())
+        except (tk.TclError, AttributeError):
+            has_text = False
+        return {"Cut": has_sel and editable, "Copy": has_sel, "Paste": editable and bool(clipboard),
+                "Select all": has_text}
+
+    def _clipboard(self) -> str:
+        try:
+            return self.root.clipboard_get()
+        except (tk.TclError, AttributeError):
+            return ""
+
+    def build(self, entry) -> "tk.Menu":
+        t = self.theme_of()
+        menu = tk.Menu(self.root, tearoff=0, bg=t.surface, fg=t.text, activebackground=t.accent,
+                       activeforeground=best_text_on(t.accent), disabledforeground=dim(t), bd=0, relief="flat",
+                       font=F("body", 10))
+        ok = self.state(entry, self._clipboard())
+        mod = "Cmd" if sys.platform == "darwin" else "Ctrl"
+        for label, event, key in (("Cut", "<<Cut>>", "X"), ("Copy", "<<Copy>>", "C"), ("Paste", "<<Paste>>", "V")):
+            menu.add_command(label=label, accelerator=f"{mod}+{key}", state="normal" if ok[label] else "disabled",
+                             command=lambda ev=event: self._do(entry, ev))
+        menu.add_separator()
+        menu.add_command(label="Select all", accelerator=f"{mod}+A",
+                         state="normal" if ok["Select all"] else "disabled", command=lambda: self._select_all(entry))
+        return menu
+
+    def _do(self, entry, event: str) -> None:
+        try:
+            if event == "<<Paste>>":
+                try:                                        # paste replaces the selection, like everywhere else
+                    if entry.selection_present():
+                        entry.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                entry.insert("insert", self._clipboard())
+            else:
+                entry.event_generate(event)
+        except tk.TclError:
+            pass
+
+    @staticmethod
+    def _select_all(entry) -> None:
+        try:
+            entry.selection_range(0, "end")
+            entry.icursor("end")
+        except tk.TclError:
+            pass
+
+    def popup(self, event) -> str:
+        entry = event.widget
+        try:
+            entry.focus_set()
+        except (tk.TclError, AttributeError):
+            pass
+        menu = self.build(entry)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+        return "break"
+
+
+class _Ev:
+    """Just the parts of a Tk event the edit menu reads."""
+
+    def __init__(self, widget, x_root, y_root):
+        self.widget, self.x_root, self.y_root = widget, x_root, y_root

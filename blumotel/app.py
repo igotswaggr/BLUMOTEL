@@ -34,7 +34,7 @@ from .player import DECODE_BOX, ClipPlayer, PREVIEW_FPS, fit_size, grab_frame
 from .setup_help import credential_status, setup_message
 from .spotify import PlaylistInfo, SpotifyClient, SpotifyError
 from .spotify_auth import REDIRECT_URI, AuthError, SpotifyUserAuth
-from .studio import (F, Box, CanvasList, CoverChoice, Dot, Field, FilmStrip, Kbd, Link, Monitor, Pill, RecordPanel,
+from .studio import (F, Box, EditMenu, CanvasList, CoverChoice, Dot, Field, FilmStrip, Kbd, Link, Monitor, Pill, RecordPanel,
                      Segmented, StepCounter, Tabs, Text, ThinProgress, TimeReadout, Toast, Toggle, Wordmark, dim, hair,
                      photo, smooth_pill, spaced)
 from .tasks import TaskRunner
@@ -169,6 +169,7 @@ class App:
         self.apply_theme()
         root.bind("<Configure>", self._on_configure)
         root.bind_all("<space>", self._space, add="+")
+        self.edit_menu = EditMenu.install(root, lambda: self.theme)     # right-click Cut/Copy/Paste in text boxes
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         if sys.platform == "darwin":
             try:
