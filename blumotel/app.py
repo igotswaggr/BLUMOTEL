@@ -38,7 +38,8 @@ from .studio import (F, Box, EditMenu, CanvasList, CoverChoice, Dot, Field, Film
                      Segmented, StepCounter, Tabs, Text, ThinProgress, TimeReadout, Toast, Toggle, Wordmark, dim, hair,
                      photo, smooth_pill, spaced)
 from .tasks import TaskRunner
-from .themes import MODE_DARK, MODE_LIGHT, MODE_SYSTEM, Theme, detect_system_dark, detect_taskbar_dark, mix, resolve_dark
+from .themes import (MODE_DARK, MODE_LIGHT, MODE_SYSTEM, Theme, best_text_on, detect_system_dark, detect_taskbar_dark,
+                     mix, resolve_dark)
 from .timeline import ClipRange, format_time, to_ms
 from .youtube import DownloadCancelled, VideoResult, YouTubeError, download_media, search_api, search_ytdlp, stream_url
 
@@ -572,36 +573,112 @@ class App:
         self.crop_done.grid(row=0, column=3, sticky="e")
         self.wave = self.film = FilmStrip(p, t, self._on_wave, self._key_nudge, k)
         self.film.grid(row=2, column=0, sticky="ew", padx=pad, pady=(int(16 * k), 0))
-        bar = Box(p, t)
-        bar.grid(row=3, column=0, sticky="ew", padx=pad, pady=(int(12 * k), 0))
-        bar.columnconfigure(1, weight=1)
-        self.times = TimeReadout(bar, t, k)
-        self.times.grid(row=0, column=0, sticky="w")
-        self.mode_seg = Segmented(bar, t, ((MODE_VIDEO, "Trim video"), (MODE_COVER, "Cover + audio")),
-                                  self.export_mode_var.get(), lambda v: self.export_mode_var.set(v), k)
-        self.mode_seg.grid(row=0, column=2, sticky="e")
-        acts = Box(p, t)
-        acts.grid(row=4, column=0, sticky="ew", padx=pad, pady=(int(16 * k), int(22 * k)))
-        acts.columnconfigure(6, weight=1)
+        self._build_trim_bar(p, pad)
+        acts = self.cut_acts = Box(p, t)
+        acts.grid(row=4, column=0, sticky="ew", padx=pad, pady=(int(18 * k), int(22 * k)))
+        acts.columnconfigure(2, weight=1)
         self.preview_btn = self._pill(acts, "Preview cut", self.preview_clip, icon="play", height=46, padx=20)
         self.preview_btn.grid(row=0, column=0)
-        self.start_l = self._pill(acts, "", lambda: self._nudge(self.film.active, -1), kind="round", icon="chev_l",
-                                  height=40)
-        self.start_l.grid(row=0, column=1, padx=(int(18 * k), int(4 * k)))
-        self.nudge_label = Link(acts, t, "IN", self._swap_active, font=("mono_b", 10), color="text")
-        self.nudge_label.grid(row=0, column=2)
-        self.start_r = self._pill(acts, "", lambda: self._nudge(self.film.active, 1), kind="round", icon="chev_r",
-                                  height=40)
-        self.start_r.grid(row=0, column=3, padx=(int(4 * k), int(8 * k)))
-        self.end_l, self.end_r = self.start_l, self.start_r          # (older names)
-        self.step_btn = self._pill(acts, self._step_text(), self._cycle_step, kind="ghost", height=40, padx=12,
-                                   font=("mono", 9))
-        self.step_btn.grid(row=0, column=4)
+        self.mode_seg = Segmented(acts, t, ((MODE_VIDEO, "Trim video"), (MODE_COVER, "Cover + audio")),
+                                  self.export_mode_var.get(), lambda v: self.export_mode_var.set(v), k)
+        self.mode_seg.grid(row=0, column=1, padx=(int(12 * k), 0))
         self.crop_btn = self._pill(acts, "Crop", self.toggle_crop, kind="ghost", icon="crop", height=40, padx=12,
                                    font=("body", 10))
-        self.crop_btn.grid(row=0, column=5, padx=(int(8 * k), 0))
+        self.crop_btn.grid(row=0, column=3, padx=(0, int(8 * k)))
         self.export_btn = self._pill(acts, "Export MP4  →", self.export, kind="acc", height=46, padx=26)
-        self.export_btn.grid(row=0, column=7, sticky="e")
+        self.export_btn.grid(row=0, column=4, sticky="e")
+        self._acts_compact = None
+        acts.bind("<Configure>", lambda e: self._fit_acts(e.width))
+
+    def _build_trim_bar(self, p, pad):
+        """START  ‹ ›  ·  CLIP LENGTH + step  ·  END  ‹ ›   (each end has its own nudge buttons)."""
+        t, k = self.theme, self.k
+        bar = self.trim_bar = Box(p, t)
+        bar.grid(row=3, column=0, sticky="ew", padx=pad, pady=(int(14 * k), 0))
+        for c, w in ((0, 1), (1, 0), (2, 1)):
+            bar.columnconfigure(c, weight=w)
+        self.trim = {}
+        for which, col, side, title in (("start", 0, "w", "START"), ("end", 2, "e", "END")):
+            blk = Box(bar, t)
+            blk.grid(row=0, column=col, sticky=side)
+            lab = Text(blk, t, spaced(title), color="dim", font=("mono", 8), anchor=side)
+            lab.grid(row=0, column=0, sticky=side)
+            val = Text(blk, t, "—", font=("display", 26), anchor=side, cursor="hand2")
+            val.grid(row=1, column=0, sticky=side)
+            val.bind("<Button-1>", lambda e, w=which: self._pick_handle(w))
+            lab.bind("<Button-1>", lambda e, w=which: self._pick_handle(w))
+            nud = Box(blk, t)
+            nud.grid(row=2, column=0, sticky=side, pady=(int(6 * k), 0))
+            left = self._pill(nud, "", lambda w=which: self._nudge_from(w, -1), kind="round", icon="chev_l", height=34)
+            right = self._pill(nud, "", lambda w=which: self._nudge_from(w, 1), kind="round", icon="chev_r", height=34)
+            left.grid(row=0, column=0, padx=(0, int(6 * k)))
+            right.grid(row=0, column=1)
+            self.trim[which] = {"label": lab, "value": val, "left": left, "right": right}
+        mid = Box(bar, t)
+        mid.grid(row=0, column=1, sticky="n", padx=int(12 * k))
+        Text(mid, t, spaced("clip length"), color="dim", font=("mono", 8), anchor="center").grid(row=0, column=0)
+        self.len_val = Text(mid, t, "—", color="accent", font=("display", 20), anchor="center")
+        self.len_val.grid(row=1, column=0, pady=(int(2 * k), 0))
+        self.step_btn = self._pill(mid, self._step_text(), self._step_menu, kind="line", height=32, padx=14,
+                                   font=("mono_b", 9), icon="caret", icon_right=True)
+        self.step_btn.grid(row=2, column=0, pady=(int(6 * k), 0))
+        self.start_l, self.start_r = self.trim["start"]["left"], self.trim["start"]["right"]
+        self.end_l, self.end_r = self.trim["end"]["left"], self.trim["end"]["right"]
+        self.times = _TimesView(self)
+
+    def _pick_handle(self, which: str):
+        """Click START or END: that end becomes the one the arrow keys move, and the monitor shows it."""
+        if not self.clip.has_media:
+            return
+        self.film.active = which
+        self.film.schedule()
+        self._sync_nudge_label()
+        self._scrub(which)
+
+    def _nudge_from(self, which: str, direction: int):
+        self.film.active = which
+        self._sync_nudge_label()
+        self._nudge(which, direction)
+
+    def _style_preview_btn(self, playing: Optional[bool] = None):
+        if playing is None:
+            playing = self.player.playing
+        compact = bool(self._acts_compact)
+        b = self.preview_btn
+        b.set_icon("pause" if playing else "play")
+        b.set_text("" if compact else ("Stop" if playing else "Preview cut"))
+        b.set_kind("danger" if playing else ("round" if compact else "line"))
+
+    def _fit_acts(self, width: int):
+        """Narrow centre column: Preview and Crop become icon buttons so Export always fits."""
+        compact = width < int(640 * self.k)
+        if compact == self._acts_compact:
+            return
+        self._acts_compact = compact
+        self._style_preview_btn()
+        self._crop_ui()
+
+    def _step_menu(self):
+        t = self.theme
+        m = tk.Menu(self.root, tearoff=0, bg=t.surface, fg=t.text, activebackground=t.accent,
+                    activeforeground=best_text_on(t.accent), bd=0, relief="flat", font=F("body", 10))
+        self._step_choice = tk.IntVar(value=self._step_ms())   # the menu ticks the current step itself
+        for ms in (1000, 100, 10, 1):
+            m.add_radiobutton(label="Step " + STEP_SHORT[ms], value=ms, variable=self._step_choice,
+                              command=lambda v=ms: self._set_step(v))
+        b = self.step_btn
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + int(4 * self.k))
+        finally:
+            try:
+                m.grab_release()
+            except tk.TclError:
+                pass
+
+    def _set_step(self, ms: int):
+        self.step_var.set(next(k for k, v in STEP_CHOICES.items() if v == ms))
+        self._on_step()
+        self.step_btn.set_text(self._step_text())
 
     def _step_text(self) -> str:
         return "step " + STEP_SHORT.get(self._step_ms(), "0.1 s")
@@ -609,10 +686,7 @@ class App:
     def _cycle_step(self):
         order = [1000, 100, 10, 1]
         cur = self._step_ms()
-        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else 100
-        self.step_var.set(next(k for k, v in STEP_CHOICES.items() if v == nxt))
-        self._on_step()
-        self.step_btn.set_text(self._step_text())
+        self._set_step(order[(order.index(cur) + 1) % len(order)] if cur in order else 100)
 
     def _swap_active(self):
         self.film.active = "end" if self.film.active == "start" else "start"
@@ -621,7 +695,10 @@ class App:
         self._scrub(self.film.active)
 
     def _sync_nudge_label(self):
-        self.nudge_label.configure(text="IN" if self.film.active == "start" else "OUT")
+        """The end the arrow keys move is lit in the accent colour."""
+        for which, w in self.trim.items():
+            on = self.film.active == which and self.clip.has_media
+            w["label"].set_color("accent" if on else "dim")
 
     # ------------------------------------------------------------------------------ playlist page
     def _build_playlist_page(self):
@@ -1949,9 +2026,7 @@ class App:
             messagebox.showerror("Cannot preview", str(exc))
             return
         self._scrub_token += 1
-        self.preview_btn.set_text("Stop")
-        self.preview_btn.set_icon("pause")
-        self.preview_btn.set_kind("danger")
+        self._style_preview_btn(playing=True)
         self.record.set_spinning(self.animations_on())
         self.set_status(f"Previewing {short_time(self.clip.start_ms)} → {short_time(self.clip.end_ms)}…")
         self._shown_frame_no = None
@@ -2000,9 +2075,7 @@ class App:
             self._play_job = None
         self._shown_frame_no = None
         try:
-            self.preview_btn.set_text("Preview cut")
-            self.preview_btn.set_icon("play")
-            self.preview_btn.set_kind("line")
+            self._style_preview_btn(playing=False)
             self.film.set_playhead(None)
             self.record.set_spinning(False)
         except AttributeError:
@@ -2202,7 +2275,10 @@ class App:
             else:
                 self.crop_bar.grid_remove()
             cap = self._crop_caption()
-            self.crop_btn.set_text("Done" if self.cropping else (f"Crop · {cap.split(' · ')[0]}" if cap else "Crop"))
+            text = "Done" if self.cropping else (f"Crop · {cap.split(' · ')[0]}" if cap else "Crop")
+            if getattr(self, "_acts_compact", False) and not self.cropping:
+                text = cap.split(" · ")[0] if cap else ""
+            self.crop_btn.set_text(text)
             self.crop_btn.set_kind("solid" if self.cropping else ("line" if cap else "ghost"))
         except (AttributeError, tk.TclError):
             pass
@@ -2601,6 +2677,23 @@ class App:
         self.cancel.set()
         self.prefs.save()
         self.root.destroy()
+
+
+class _TimesView:
+    """``app.times.set(start, length, end)`` fills the trim bar's three readouts."""
+
+    def __init__(self, app):
+        self.app = app
+        self.values = ("—", "—", "—")
+
+    def set(self, a: str, length: str, b: str) -> None:
+        if (a, length, b) == self.values:
+            return
+        self.values = (a, length, b)
+        app = self.app
+        app.trim["start"]["value"].configure(text=a)
+        app.len_val.configure(text=length)
+        app.trim["end"]["value"].configure(text=b)
 
 
 class _LinkState:

@@ -183,8 +183,9 @@ class Pill(tk.Canvas):
 
     def __init__(self, master, theme: Theme, text: str = "", command: Optional[Callable] = None, *,
                  kind: str = "line", icon: str = "", height: int = 44, padx: int = 20, min_width: int = 0,
-                 bg: str = "bg", k: float = 1.0, font=("soft", 11), symbol: str = ""):
+                 bg: str = "bg", k: float = 1.0, font=("soft", 11), symbol: str = "", icon_right: bool = False):
         self.k = k
+        self.icon_right = icon_right                          # e.g. 'step 0.1 s ⌄' (a caret after the text)
         self.text, self.command, self.kind, self.icon, self.symbol = text, command, kind, icon, symbol
         self.h = int(height * k)
         self.padx, self.min_width, self.bg_role, self.font_role = int(padx * k), int(min_width * k), bg, font
@@ -372,8 +373,12 @@ class Pill(tk.Canvas):
             isz = int(h * 0.42)
             tw = self._font.measure(self.text)
             gx = cx - (isz + 8 * self.k + tw) / 2
-            draw_icon(self, self.icon, gx + isz / 2, cy, isz, fg)
-            self.create_text(gx + isz + 8 * self.k, cy, text=self.text, anchor="w", fill=fg, font=self._font)
+            if self.icon_right:
+                self.create_text(gx, cy, text=self.text, anchor="w", fill=fg, font=self._font)
+                draw_icon(self, self.icon, gx + tw + 8 * self.k + isz / 2, cy, isz, fg)
+            else:
+                draw_icon(self, self.icon, gx + isz / 2, cy, isz, fg)
+                self.create_text(gx + isz + 8 * self.k, cy, text=self.text, anchor="w", fill=fg, font=self._font)
         else:
             self.create_text(cx, cy, text=self.text, fill=fg, font=self._font)
         try:
