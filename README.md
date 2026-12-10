@@ -41,7 +41,7 @@ BLUMOTEL needs a free Spotify developer key, kept in a file called **`.env`**.
 ## How to use
 
 1. **Track:** paste a Spotify song or playlist link at the top and click **Fetch**. The whole app takes on the album cover's colours, and BLUMOTEL searches YouTube for the song automatically.
-2. **Source:** pick the right YouTube result (each one shows its thumbnail) and click **Download source** (or double-click it), or click the empty video screen to use a file of your own.
+2. **Source:** pick the right YouTube result (each one shows its thumbnail). Under **Download as**, choose **Video** (to trim or crop the video) or **Audio (MP3)** (just the sound, with the Spotify cover as the picture), then click **Download** (or double-click the result). You can also click the empty video screen to use a file of your own.
 3. **Cut:** drag the two handles on the filmstrip. The video jumps to that spot so you can see where you are; the round ‹ › buttons fine-tune by the chosen step. Click the video, **Preview cut** or press Space to watch and hear it. Picture and sound play in sync.
 4. **Export:** click **Export MP4**. A chime plays, the caption is copied to your clipboard, and **Show in folder** takes you to the video.
 

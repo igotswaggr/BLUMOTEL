@@ -1120,14 +1120,14 @@ class FilmStrip(tk.Canvas):
         self.schedule(full=True)
 
     # ------------------------------------------------------------------------------ geometry
-    def _w(self) -> int:
+    def _width_px(self) -> int:          # (not '_w': tkinter keeps every widget's Tcl name in self._w)
         try:
             return max(40, self.winfo_width())
         except tk.TclError:
             return 400
 
     def sec_at(self, x: float) -> float:
-        return max(0.0, min(1.0, x / self._w())) * self.duration
+        return max(0.0, min(1.0, x / self._width_px())) * self.duration
 
     def _press(self, e):
         try:
@@ -1136,7 +1136,7 @@ class FilmStrip(tk.Canvas):
             pass
         if not self.enabled:
             return
-        w = self._w()
+        w = self._width_px()
         xa, xb = self.start / self.duration * w, self.end / self.duration * w
         self._drag = "start" if abs(e.x - xa) <= abs(e.x - xb) else "end"
         self.active = self._drag
@@ -1157,7 +1157,7 @@ class FilmStrip(tk.Canvas):
     def paint(self):
         self._job = None
         t, k = self._theme, self.k
-        w = self._w()
+        w = self._width_px()
         self.delete("all")
         if art is None:
             return
@@ -1168,7 +1168,8 @@ class FilmStrip(tk.Canvas):
         dur = self.duration or 1
         a, b = (self.start / dur, self.end / dur) if self.enabled else (0.3, 0.44)
         ph = (self.playhead / dur) if (self.playhead is not None and self.enabled) else None
-        img = art.strip(self._base, self.bars or [0.25] * 120, (w, self.body_h), film_h=self.film_h, bg=t.bg,
+        film_h = self.film_h if self.thumbs else 0          # audio only (no frames): the waveform fills the strip
+        img = art.strip(self._base, self.bars or [0.25] * 120, (w, self.body_h), film_h=film_h, bg=t.bg,
                         ink=t.text, quiet=mix(t.text, t.bg, 0.72), accent=t.accent, a=a, b=b, playhead=ph,
                         active=self.active if self.enabled else "", enabled=self.enabled, k=k)
         p = photo(img)

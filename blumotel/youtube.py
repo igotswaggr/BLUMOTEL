@@ -190,8 +190,9 @@ class DownloadCancelled(Exception):
 
 def download_media(url: str, dest_dir: Path, *, audio_only: bool, video_id: str = "",
                    progress: Optional[Callable[[str, Optional[float]], None]] = None,
-                   cancel: Optional[threading.Event] = None, ydl_cls=None) -> Path:
-    """Download with yt-dlp and return the final file path (verified to exist and be non-empty)."""
+                   cancel: Optional[threading.Event] = None, ydl_cls=None, ffmpeg: Optional[str] = None) -> Path:
+    """Download with yt-dlp and return the final file path (verified to exist and be non-empty).
+    ``audio_only`` downloads just the sound and converts it to an MP3 (needs FFmpeg)."""
     if ydl_cls is None:
         ydl_cls = _load_yt_dlp().YoutubeDL
     dest_dir = Path(dest_dir)
@@ -220,7 +221,11 @@ def download_media(url: str, dest_dir: Path, *, audio_only: bool, video_id: str 
         "progress_hooks": [hook], "windowsfilenames": True, "continuedl": True,
         "socket_timeout": 30, "retries": 5,
     }
-    if not audio_only:
+    if ffmpeg:
+        opts["ffmpeg_location"] = str(ffmpeg)
+    if audio_only:
+        opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "0"}]
+    else:
         opts["merge_output_format"] = "mp4"
     try:
         with ydl_cls(opts) as ydl:
@@ -244,6 +249,8 @@ def download_media(url: str, dest_dir: Path, *, audio_only: bool, video_id: str 
         candidates += [p for p in dest_dir.iterdir()
                        if f"[{vid}]" in p.name and p.suffix.lower() in MEDIA_EXTS]
     good = [p for p in candidates if p.is_file() and p.stat().st_size > 0 and not p.name.endswith((".part", ".ytdl"))]
+    if audio_only and any(p.suffix.lower() == ".mp3" for p in good):    # the converted MP3, not the raw stream
+        good = [p for p in good if p.suffix.lower() == ".mp3"]
     if not good:
         raise YouTubeError("yt-dlp finished, but no media file was produced. Try another result.")
     return max(good, key=lambda p: p.stat().st_mtime)

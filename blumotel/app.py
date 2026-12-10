@@ -436,9 +436,18 @@ class App:
                                                on_activate=lambda i: (self.on_select_result(i), self.download_selected()),
                                                empty_text="Results appear here after Fetch.")
         self.src_list.grid(row=4, column=0, sticky="nsew", padx=(pad, int(18 * k)))
+        fmt = Box(p, t)                                          # what to download: the video, or just the sound
+        fmt.grid(row=5, column=0, sticky="w", padx=pad, pady=(int(16 * k), 0))
+        Text(fmt, t, spaced("download as"), color="dim", font=("mono", 8)).grid(row=0, column=0, sticky="w",
+                                                                                  padx=(0, int(14 * k)))
+        self.dl_kind = Segmented(fmt, t, (("video", "Video"), ("audio", "Audio (MP3)")), self._dl_kind_value(),
+                                 self._set_dl_kind, k)
+        self.dl_kind.grid(row=0, column=1, sticky="w")
+        self.dl_hint = Text(fmt, t, "", color="muted", font=("body", 9))
+        self.dl_hint.grid(row=0, column=2, sticky="w", padx=(int(14 * k), 0))
         acts = Box(p, t)
-        acts.grid(row=5, column=0, sticky="ew", padx=pad, pady=(int(18 * k), int(8 * k)))
-        self.download_btn = self._pill(acts, "Download source", self.download_selected, kind="acc", icon="download",
+        acts.grid(row=6, column=0, sticky="ew", padx=pad, pady=(int(12 * k), int(8 * k)))
+        self.download_btn = self._pill(acts, "Download video", self.download_selected, kind="acc", icon="download",
                                        height=46, padx=22)
         self.download_btn.grid(row=0, column=0)
         self.play_btn = self._pill(acts, "Play preview", self.play_stream_preview, height=46)
@@ -447,9 +456,28 @@ class App:
         self.open_btn.grid(row=0, column=2, padx=(int(10 * k), 0))
         self.local_btn = self._pill(acts, "Use a local file", self.choose_local, kind="ghost", height=46)
         self.local_btn.grid(row=0, column=3, padx=(int(10 * k), 0))
+        self._sync_dl_kind()
         Text(p, t, LEGAL_NOTE, color="dim", font=("body", 8), wrap=int(640 * k)).grid(
-            row=6, column=0, sticky="w", padx=pad, pady=(0, int(16 * k)))
+            row=7, column=0, sticky="w", padx=pad, pady=(0, int(16 * k)))
         self._paint_src_head()
+
+    def _dl_kind_value(self) -> str:
+        return "audio" if self.export_mode_var.get() == MODE_COVER else "video"
+
+    def _set_dl_kind(self, kind: str):
+        """Audio (MP3) goes with 'Cover + audio' (the Spotify cover as the picture); Video with 'Trim video'."""
+        self.export_mode_var.set(MODE_COVER if kind == "audio" else MODE_VIDEO)
+
+    def _sync_dl_kind(self):
+        kind = self._dl_kind_value()
+        try:
+            self.dl_kind.set(kind)
+            self.dl_hint.configure(text="sound only · the cover is the picture" if kind == "audio"
+                                   else "picture + sound · trim or crop it")
+            if "download" not in self._busy and not self.download_btn.text.startswith("Downloaded"):
+                self.download_btn.set_text("Download MP3" if kind == "audio" else "Download video")
+        except AttributeError:
+            pass
 
     def _paint_src_head(self, count: Optional[int] = None, searching: bool = False):
         c, t, k = self.src_head, self.theme, self.k
@@ -1743,7 +1771,7 @@ class App:
         if results:
             self.src_sub.configure(text="The first one is usually the official upload. Double-click to download.")
             self.src_list.select(0, notify=True)
-            self.set_status(f"{len(results)} YouTube results via {via}. Pick the right one, then Download source.")
+            self.set_status(f"{len(results)} YouTube results via {via}. Pick the right one, then Download.")
         else:
             self.src_sub.configure(text="Nothing found — try different words.")
             self.set_status("No YouTube results. Try editing the search words.", error=True)
@@ -1756,7 +1784,7 @@ class App:
         self.selected = self.results[i]
         if self.src_list.selected != i:
             self.src_list.select(i)
-        self.download_btn.set_text("Download source")
+        self.download_btn.set_text("Download MP3" if self._dl_kind_value() == "audio" else "Download video")
 
     def open_in_browser(self):
         if not self.selected:
@@ -1805,13 +1833,15 @@ class App:
             return
         dest = Path(self.out_var.get()).expanduser() / "Source Downloads"
         v = self.selected
+        audio = self._dl_kind_value() == "audio"
+        ffmpeg = find_tool("ffmpeg")
         self.cancel.clear()
         self.stop_clip_preview()
         self._set_busy("download", True)
         self.set_status("Starting download…")
 
         def work():
-            return download_media(v.url, dest, audio_only=False, video_id=v.id, cancel=self.cancel,
+            return download_media(v.url, dest, audio_only=audio, video_id=v.id, cancel=self.cancel, ffmpeg=ffmpeg,
                                   progress=lambda m, f: self.runner.post(self._progress, m, f))
 
         self.runner.run(work, self._on_downloaded, self._on_download_error)
@@ -1884,6 +1914,7 @@ class App:
 
     def _on_export_mode(self):
         self.prefs.update(export_mode=self.export_mode_var.get())
+        self._sync_dl_kind()
         if hasattr(self, "crop_btn"):
             if self.cropping and self.export_mode_var.get() != MODE_VIDEO:
                 self._finish_crop()
